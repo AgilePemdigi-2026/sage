@@ -16,6 +16,16 @@
 
 ![Landing SAGE: judul From Repository to Architecture Definition Document, with Evidence, tombol Analisis repository, dan tiga kartu hasil. Progres analisis 9 dari 9 tahap selesai, potongan TOGAF ADD dengan diagram ArchiMate dan Data Entity Catalog, serta Code Knowledge yang menunjuk src/app/api/books/route.ts baris 12.](docs/assets/screenshots/landing-hero.png)
 
+## Knowledge graph repository
+
+Graphify memetakan source code SAGE sendiri, mulai dari web dan worker
+hingga analyzer, database, CI, dan pengujian.
+
+- [Laporan arsitektur](graphify-out/GRAPH_REPORT.md) dapat dibaca langsung di GitHub.
+- [Graph JSON](graphify-out/graph.json) memuat node, relasi, dan rujukan ke source untuk AI agent dan alat analisis.
+- [Graph interaktif](graphify-out/graph.html) dapat diunduh dan dibuka di browser. Tampilan awal merangkum hubungan antar komunitas.
+- [Panduan untuk AI agent](AGENTS.md) menjelaskan cara mencari di graph dan memverifikasi hasilnya terhadap source.
+
 ## Dalam angka
 
 Semua angka di bawah bisa dicek di repository ini.

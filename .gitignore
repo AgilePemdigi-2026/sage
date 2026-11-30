@@ -18,3 +18,9 @@ backups/
 *.key
 *.tsbuildinfo
 packages/database/generated/
+
+# Share only the portable Graphify outputs.
+/graphify-out/*
+!/graphify-out/GRAPH_REPORT.md
+!/graphify-out/graph.html
+!/graphify-out/graph.json
