@@ -1,6 +1,6 @@
 import type { CcmNode } from "@sage/contracts";
-import { compactEvidence, emptyFragment, humanLabel, semanticEdgeId, semanticId, semanticNode } from "./builder.ts";
-import type { SemanticEdge, SemanticFeature, SemanticFragment, SemanticInput, SemanticNode } from "./model.ts";
+import { compactEvidence, emptyFragment, evidenceSpan, humanLabel, semanticEdgeId, semanticId, semanticNode } from "./builder.ts";
+import type { DataOperation, SemanticEdge, SemanticFeature, SemanticFragment, SemanticInput, SemanticNode } from "./model.ts";
 
 function nodeEvidence(node: CcmNode) { return node.location ? [{ ...node.location, role: "declaration" as const }] : []; }
 function accessEvidence(node: CcmNode) { return node.location ? [{ ...node.location, role: "reference" as const }] : []; }
@@ -11,7 +11,7 @@ function escapeRegExp(value: string): string { return value.replace(/[.*+?^${}()
 function pythonCodeOnly(source: string): string {
   let tripleQuote: "'''" | '"""' | null = null;
   return source.split("\n").map(line => {
-    const output = [...line]; let index = 0;
+    const output = line.split(""); let index = 0;
     const blank = (start: number, end: number) => { for (let cursor = start; cursor < end; cursor++) if (output[cursor] !== "\t") output[cursor] = " "; };
     while (index < line.length) {
       if (tripleQuote) {
@@ -105,6 +105,61 @@ function bindingIsShadowed(input: { source: string; binding: string; signature: 
   return false;
 }
 
+function libraryImports(code: string, modules: ReadonlySet<string>): Map<string, { name: string; line: number }> {
+  const imports = new Map<string, { name: string; line: number }>();
+  const ambiguous = new Set<string>();
+  for (const match of code.matchAll(/^from[ \t]+([\w.]+)[ \t]+import[ \t]+(?:\(([\w\s,]+)\)|([\w ,\t]+))/gmu)) {
+    if (!modules.has(match[1]!)) continue;
+    const line = code.slice(0, match.index).split("\n").length;
+    for (const part of (match[2] ?? match[3] ?? "").split(",")) {
+      const names = part.trim().match(/^(\w+)(?:\s+as\s+(\w+))?$/u);
+      if (!names) continue;
+      const alias = names[2] ?? names[1]!;
+      if (imports.has(alias)) ambiguous.add(alias);
+      imports.set(alias, { name: names[1]!, line });
+    }
+  }
+  for (const alias of ambiguous) imports.delete(alias);
+  return imports;
+}
+
+const sqlalchemyModules = new Set(["sqlalchemy", "sqlalchemy.orm", "sqlalchemy.ext.asyncio"]);
+const columnTypes = new Set(["BigInteger", "Boolean", "Date", "DateTime", "Float", "Integer", "JSON", "LargeBinary", "Numeric", "SmallInteger", "String", "Text", "Time", "Unicode", "UnicodeText", "Uuid"]);
+const statementOperations: ReadonlyMap<string, DataOperation> = new Map([["select", "read"], ["insert", "create"], ["update", "update"], ["delete", "delete"]]);
+
+type ExecutedStatement = { model: string; builder: string | null; operation?: DataOperation; index: number; end: number; assignment: RegExpExecArray | null };
+
+function executedStatements(body: string, receiver: string) {
+  const session = escapeRegExp(receiver);
+  const pattern = new RegExp(`^(?<indent>[ \\t]*)(?:return[ \\t]+)?(?:[A-Za-z_]\\w*[ \\t]*=[ \\t]*)?(?:await[ \\t]+)?${session}\\.(?<method>execute|scalar|scalars|get|add)\\s*\\(\\s*(?<argument>[A-Za-z_]\\w*)(?:\\s*\\(\\s*(?<model>[A-Za-z_]\\w*))?(?=\\s*[,.)])`, "gmu");
+  return [...body.matchAll(pattern)].flatMap<ExecutedStatement>(match => {
+    const { indent, method, argument, model } = match.groups!;
+    const index = match.index, end = index + match[0].length;
+    if (method === "get") return model ? [] : [{ model: argument!, builder: null, index: match.index, end: match.index + match[0].length, assignment: null }];
+    if (method === "add") {
+      // add() can also attach an existing instance, so only a fresh constructor is classified.
+      const assignment = [...body.slice(0, index).matchAll(new RegExp(`^${indent}${escapeRegExp(argument!)}[ \\t]*=[ \\t]*([A-Za-z_]\\w*)\\(`, "gmu"))].at(-1);
+      if (!assignment) return [];
+      const tail = body.slice(assignment.index + assignment[0].length, index);
+      let depth = 1, cursor = 0;
+      for (; cursor < tail.length && depth; cursor++) {
+        if (tail[cursor] === "(") depth++;
+        else if (tail[cursor] === ")") depth--;
+      }
+      if (depth || tail.slice(cursor).trim()) return [];
+      return [{ model: assignment[1]!, builder: null, operation: "create", index, end, assignment }];
+    }
+    if (model) return [{ model, builder: argument!, index: match.index, end: match.index + match[0].length, assignment: null }];
+    const before = body.slice(0, match.index);
+    const assignment = [...before.matchAll(new RegExp(`^${indent}${escapeRegExp(argument!)}[ \\t]*=[ \\t]*(\\w+)\\s*\\(\\s*(\\w+)(?=\\s*[,.)])`, "gmu"))].at(-1);
+    if (!assignment) return [];
+    const between = before.slice(assignment.index + assignment[0].length);
+    if (handlerBindsName(between, argument!) || between.split("\n").slice(1).some(line =>
+      line.trim() && ((line.match(/^[ \t]*/u)?.[0].length ?? 0) < indent!.length || /^(?:else|elif|except|finally)\b/u.test(line.slice(indent!.length))))) return [];
+    return [{ model: assignment[2]!, builder: assignment[1]!, index: match.index, end: match.index + match[0].length, assignment }];
+  });
+}
+
 /** Extract explicit FastAPI-style route decorators and SQLAlchemy model declarations from the Python adapter facts. */
 export function extractPythonFastApi(input: SemanticInput): SemanticFragment {
   const fragment = emptyFragment();
@@ -131,11 +186,20 @@ export function extractPythonFastApi(input: SemanticInput): SemanticFragment {
   };
   for (const model of modelNodes) if (model.filePath && model.name) addModelBinding(model.filePath, model.name, model);
   const decodedSources = new Map<string, string>();
+  const libraryByFile = new Map<string, ReturnType<typeof libraryImports>>();
   const textFor = (filePath: string): string => {
     const cached = decodedSources.get(filePath); if (cached !== undefined) return cached;
     const bytes = input.sources[filePath];
     const text = bytes ? new TextDecoder("utf-8", { fatal: false }).decode(bytes) : "";
     decodedSources.set(filePath, text); return text;
+  };
+  const importsFor = (path: string) => {
+    let imports = libraryByFile.get(path);
+    if (!imports) {
+      imports = libraryImports(pythonCodeOnly(textFor(path)), sqlalchemyModules);
+      libraryByFile.set(path, imports);
+    }
+    return imports;
   };
   for (const edge of input.ccm.edges) {
     if (edge.kind !== "IMPORTS" || edge.resolution !== "Exact") continue;
@@ -253,6 +317,87 @@ export function extractPythonFastApi(input: SemanticInput): SemanticFragment {
   }
 
   const storeByTechnicalNode = new Map([...semanticNodes.values()].filter(node => node.kind === "store").flatMap(store => store.technicalNodeIds.map(id => [id, store] as const)));
+  for (const property of pythonNodes.filter(node => node.kind === "Property" && node.attributes.dataProperty === true)) {
+    if (!property.parentId || !property.filePath || !property.location || !property.signature) continue;
+    const store = storeByTechnicalNode.get(property.parentId);
+    if (!store) continue;
+    const signature = pythonCodeOnly(property.signature);
+    const column = signature.match(/^\s*\w+\s*=\s*(\w+)\(\s*(\w+)\b/u);
+    if (!column) continue;
+    const imports = importsFor(property.filePath);
+    const factory = imports.get(column[1]!);
+    const type = imports.get(column[2]!);
+    if (factory?.name !== "Column" || !type || !columnTypes.has(type.name)) continue;
+    const declaration = textFor(property.filePath).split("\n").slice(0, property.location.startLine - 1);
+    const classStart = modelDeclarationLineById.get(property.parentId) ?? declaration.length;
+    if ([column[1]!, column[2]!].some(binding => declaration.slice(classStart).some(line => handlerBindsName(pythonCodeOnly(line), binding)) ||
+      bindingIsShadowed({ source: textFor(property.filePath!), binding, signature: "def _():", handlerBody: "",
+        exactImportLines: new Set([imports.get(binding)!.line]), sourceModelDeclarationLine: null }))) continue;
+    const flags = [...signature.matchAll(/[,\(]\s*(nullable|primary_key)\s*=\s*([^,)]+)/gu)];
+    if (flags.some(flag => !/^(?:True|False)$/u.test(flag[2]!.trim()))) continue;
+    const nullable = flags.find(flag => flag[1] === "nullable")?.[2]?.trim();
+    const primary = flags.find(flag => flag[1] === "primary_key")?.[2]?.trim() === "True";
+    const fields = store.dataFields ??= [];
+    if (fields.length < 100) fields.push({ name: property.name, type: type.name, multiplicity: nullable === "False" || (nullable === undefined && primary) ? "1" : "0..1", evidence: { ...property.location, role: "declaration" } });
+  }
+  for (const handler of pythonNodes.filter(node => node.kind === "Function" || node.kind === "Method")) {
+    const { filePath, location, signature } = handler;
+    if (!filePath || !location || !signature) continue;
+    const bindings = modelBindingsByFile.get(filePath);
+    if (!bindings?.size) continue;
+    const imports = importsFor(filePath);
+    const parameters = [...signature.matchAll(/[(,]\s*([A-Za-z_]\w*)\s*:\s*([A-Za-z_]\w*)(?=\s*[,)=])/gu)];
+    const bytes = input.sources[filePath];
+    if (!bytes) continue;
+    const decoder = new TextDecoder();
+    const definition = decoder.decode(bytes.subarray(location.startByte, location.endByte));
+    const signatureIndex = definition.indexOf(signature);
+    if (signatureIndex < 0) continue;
+    const bodyIndex = signatureIndex + signature.length;
+    const body = definition.slice(bodyIndex);
+    const code = pythonCodeOnly(body);
+    // Nested functions have different locals. Their operations are evaluated through their own adapter facts.
+    const outerLines = code.split("\n");
+    let nestedIndent: number | null = null;
+    const outerCode = outerLines.map(line => {
+      const indent = line.match(/^[ \t]*/u)![0].length;
+      if (line.trim() && nestedIndent !== null && indent <= nestedIndent) nestedIndent = null;
+      if (/^\s*(?:async\s+)?(?:def|class)\s+/u.test(line)) nestedIndent = indent;
+      return nestedIndent === null ? line : " ".repeat(line.length);
+    }).join("\n");
+    const moduleSource = textFor(filePath);
+    const shadowed = (name: string, importLines: ReadonlySet<number>, declaration: number | null = null, checkParameters = true) =>
+      bindingIsShadowed({ source: moduleSource, binding: name, signature: checkParameters ? signature : "def _():", handlerBody: body,
+        exactImportLines: importLines, sourceModelDeclarationLine: declaration });
+    const handlerId = semanticId("component", filePath, location.startByte, `python:handler:${handler.id}`);
+    for (const [, receiver, annotation] of parameters) {
+      const session = imports.get(annotation!);
+      if (!session || !["Session", "AsyncSession"].includes(session.name) || handlerBindsName(code, receiver!) || shadowed(annotation!, new Set([session.line]), null, false)) continue;
+      for (const statement of executedStatements(outerCode, receiver!)) {
+        const builder = statement.builder ? imports.get(statement.builder) : null;
+        const operation = statement.operation ?? (statement.builder ? builder && statementOperations.get(builder.name) : "read");
+        const candidates = bindings.get(statement.model);
+        if (!operation || (builder && shadowed(statement.builder!, new Set([builder.line]))) || candidates?.size !== 1) continue;
+        const model = candidates.values().next().value!;
+        if (shadowed(statement.model, exactImportLinesByFile.get(filePath)?.get(statement.model) ?? new Set(),
+          model.filePath === filePath ? modelDeclarationLineById.get(model.id) ?? null : null)) continue;
+        const storeId = storeIdByTechnicalNode.get(model.id);
+        if (!storeId || !semanticNodes.get(storeId)?.dataFields?.length) continue;
+        if (!semanticNodes.has(handlerId)) {
+          const component = semanticNode({ kind: "component", filePath, startByte: location.startByte, key: handler.id, label: humanLabel(handler.name), featureId: null,
+            confidence: "proven", reason: "Backend function executing a statically identified SQLAlchemy operation.", evidence: nodeEvidence(handler), technicalNodeIds: [handler.id] });
+          component.id = handlerId;
+          semanticNodes.set(handlerId, component);
+        }
+        const prefix = decoder.decode(bytes.subarray(0, location.startByte)).length + bodyIndex;
+        const evidence = [evidenceSpan(filePath, bytes, prefix + statement.index, prefix + statement.end, "reference"), ...nodeEvidence(model)];
+        if (statement.assignment) evidence.push(evidenceSpan(filePath, bytes, prefix + statement.assignment.index, prefix + statement.assignment.index + statement.assignment[0].length, "reference"));
+        const id = semanticEdgeId(filePath, evidence[0]!.startByte, `python:sqlalchemy:${handlerId}:${storeId}:${operation}`);
+        edges.set(id, { id, source: handlerId, target: storeId, label: operation, dataOperation: operation, confidence: "proven",
+          reason: "A typed SQLAlchemy session executes a recognized operation on a resolved model binding. Runtime execution and transaction success are outside source analysis.", evidence: compactEvidence(evidence) });
+      }
+    }
+  }
   for (const property of pythonNodes.filter(node => node.kind === "Property" && node.attributes.relationProperty === true)) {
     const owner = property.parentId ? pythonNodes.find(node => node.id === property.parentId) : null;
     const sourceStore = owner ? storeByTechnicalNode.get(owner.id) : null;

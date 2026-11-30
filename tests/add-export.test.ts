@@ -208,7 +208,8 @@ test("PDF keeps dense evidence rows within a readable compact table", () => {
   }));
 
   const latex = createAddLatex(expanded, emptyAddReviewOverlay(), evidenceUrl, { modelHash });
-  assert.ok(latex.includes("AAAAAAAA\\allowbreak{}A") && latex.includes("BBBBBBBB\\allowbreak{}B"), "long labels have safe wrap points inside centered table cells");
+  assert.ok(latex.includes("AAAAA\\allowbreak{}A") && latex.includes("BBBBB\\allowbreak{}B"), "long labels have safe wrap points inside centered table cells");
+  assert.ok(latex.includes("\\dimexpr\\linewidth-"), "tables reserve space for padding and rules within the printable width");
   assert.ok(latex.includes("+ 2 additional evidence files"), "PDF reports when a row has evidence files omitted for compactness");
   assert.ok(latex.includes("src/evidence-1.ts") && latex.includes("src/evidence-3.ts"), "PDF keeps the first three unique evidence files");
   assert.ok(!latex.includes("src/evidence-4.ts") && !latex.includes("src/evidence-5.ts"), "PDF omits additional links instead of overflowing the table row");

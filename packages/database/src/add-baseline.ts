@@ -9,12 +9,16 @@ const canonicalJson = (value: unknown): string => JSON.stringify(value, (_key, i
   return item;
 });
 export class AddBaselineConflictError extends Error { constructor() { super("ADD baseline changed while it was being generated."); this.name = "AddBaselineConflictError"; } }
+export class AddBaselineIntegrityError extends Error {}
+export class AddBaselineSizeError extends Error {}
 
 function parseStoredBaseline(row: { sourceCkgHash: string; schemaVersion: string; modelHash: string; canonicalContent: string }): AddBaselineModel {
-  if (sha256(row.canonicalContent) !== row.modelHash) throw new Error("Stored ADD baseline integrity check failed.");
-  const parsed: unknown = JSON.parse(row.canonicalContent);
+  if (sha256(row.canonicalContent) !== row.modelHash) throw new AddBaselineIntegrityError("Stored ADD baseline hash does not match.");
+  let parsed: unknown;
+  try { parsed = JSON.parse(row.canonicalContent); }
+  catch { throw new AddBaselineIntegrityError("Stored ADD baseline is not valid JSON."); }
   if (!isAddBaselineModel(parsed) || parsed.schemaVersion !== row.schemaVersion || parsed.sourceCkgHash !== row.sourceCkgHash) {
-    throw new Error("Stored ADD baseline snapshot check failed.");
+    throw new AddBaselineIntegrityError("Stored ADD baseline snapshot check failed.");
   }
   return parsed;
 }
@@ -36,17 +40,19 @@ export async function readAddBaseline(db: PrismaClient, ownerUserId: string, ana
   `;
   const saved = revisions[0];
   if (!saved) return { id: row.id, sourceCkgHash: row.sourceCkgHash, modelHash: row.modelHash, model, revision: 0, overlay: emptyAddReviewOverlay() };
-  if (!Number.isSafeInteger(saved.revision) || saved.revision < 1) throw new Error("Stored ADD review integrity check failed.");
+  if (!Number.isSafeInteger(saved.revision) || saved.revision < 1) throw new AddBaselineIntegrityError("Stored ADD review revision is invalid.");
   const serialized = canonicalJson(saved.overlay);
-  if (sha256(serialized) !== saved.contentHash) throw new Error("Stored ADD review integrity check failed.");
-  const overlay = parseAddReviewOverlay(model, saved.overlay, saved.revision);
+  if (sha256(serialized) !== saved.contentHash) throw new AddBaselineIntegrityError("Stored ADD review hash does not match.");
+  let overlay: ReturnType<typeof parseAddReviewOverlay>;
+  try { overlay = parseAddReviewOverlay(model, saved.overlay, saved.revision); }
+  catch { throw new AddBaselineIntegrityError("Stored ADD review does not match the baseline."); }
   return { id: row.id, sourceCkgHash: row.sourceCkgHash, modelHash: row.modelHash, model, revision: saved.revision, overlay };
 }
 
 export async function saveAddBaseline(db: PrismaClient, input: { ownerUserId: string; analysisId: string; model: AddBaselineModel }) {
   if (!isAddBaselineModel(input.model)) throw new Error("ADD baseline model validation failed.");
   const canonicalContent = JSON.stringify(input.model);
-  if (Buffer.byteLength(canonicalContent, "utf8") > 12 * 1024 * 1024) throw new Error("ADD baseline exceeds its storage limit.");
+  if (Buffer.byteLength(canonicalContent, "utf8") > 12 * 1024 * 1024) throw new AddBaselineSizeError("ADD baseline exceeds its storage limit.");
   const modelHash = sha256(canonicalContent);
   return db.$transaction(async tx => {
     const active = await tx.$queryRaw<Array<{ id: string }>>`

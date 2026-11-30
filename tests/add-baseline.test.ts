@@ -120,12 +120,11 @@ test("CRUD matrix includes only evidenced accesses and does not turn absence int
   assert.ok(model.matrices.applicationInteractions.length === 0, "internal calls are not application integrations");
 });
 
-test("indicated backend access remains unknown in the CRUD matrix", () => {
+test("indicated backend access stays traceable without creating an empty CRUD row", () => {
   const input = fixture();
   input.semantic.edges.find(item => item.id === "e:controller-store")!.confidence = "indicated";
   const model = buildAddBaseline(input);
-  const row = model.matrices.applicationData[0]!;
-  assert.equal(row.create, "unknown", "an unresolved ORM binding cannot become confirmed CRUD");
+  assert.equal(model.matrices.applicationData.length, 0, "an unresolved ORM binding cannot become confirmed CRUD");
   assert.ok(model.relationships.some(item => item.confidence === "indicated" && item.type === "AccessRelationship"), "the indicated source evidence remains visible for review");
 });
 

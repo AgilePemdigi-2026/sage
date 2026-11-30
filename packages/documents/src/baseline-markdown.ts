@@ -20,8 +20,15 @@ function linkDestination(value: string): string { return value.replaceAll("\\", 
 function evidenceLinks(spans: EvidenceSpan[], makeUrl: EvidenceUrlBuilder): string {
   if (!spans.length) return "No source evidence";
   const files = [...new Map(spans.map(span => [span.filePath, span])).values()];
+  const shortPath = (path: string) => path.split("/").slice(-2).join("/");
+  const counts = new Map<string, number>();
+  for (const span of files) {
+    const path = shortPath(span.filePath);
+    counts.set(path, (counts.get(path) ?? 0) + 1);
+  }
   const links = files.slice(0, MAX_EVIDENCE_FILES_PER_ROW).map(span => {
-    const label = markdownText(span.filePath, true);
+    const short = shortPath(span.filePath);
+    const label = markdownText(counts.get(short) === 1 ? short : span.filePath, true);
     return "[" + label + "](" + linkDestination(makeUrl(span, true)) + ")";
   });
   if (files.length > links.length) links.push(`+ ${files.length - links.length} additional evidence files`);
@@ -29,7 +36,7 @@ function evidenceLinks(spans: EvidenceSpan[], makeUrl: EvidenceUrlBuilder): stri
 }
 
 function relationshipRow(edge: AddRelationship, elements: ReadonlyMap<string, AddElement>, makeUrl: EvidenceUrlBuilder): string {
-  return "| " + cell(elements.get(edge.sourceId)?.name ?? edge.sourceId) + " | " + cell(edge.type) + " | " +
+  return "| " + cell(elements.get(edge.sourceId)?.name ?? edge.sourceId) + " | " + cell(edge.type.replace(/Relationship$/u, "")) + " | " +
     cell(coreRelationshipLabel(edge) ?? "—") + " | " + cell(elements.get(edge.targetId)?.name ?? edge.targetId) + " | " +
     (edge.confidence === "proven" ? "Proven" : "Indicated") + " | " + evidenceLinks(edge.evidence, makeUrl) + " |";
 }
@@ -52,10 +59,10 @@ export function createAddMarkdown(model: AddBaselineModel, overlay: AddReviewOve
   const functions = model.elements.filter(element => element.type === "ApplicationFunction" || element.type === "ApplicationService");
   const included = includedAddSections(model);
   const numbers = phaseCAddNumbers(model);
-  const contents = phaseCAddContents(model).map(item => `${"  ".repeat(item.level)}- [${markdownText(item.label)}](#${item.id})`);
-  const heading = (id: string, title: string) => `#### <a id="${id}"></a>${numbers.get(id)}. ${title}`;
+  const contents = phaseCAddContents(model).filter(item => item.level > 0).map(item => `${"  ".repeat(item.level - 1)}- [${markdownText(item.label)}](#${item.id})`);
+  const heading = (id: string, title: string) => `<a id="${id}"></a>\n\n### ${numbers.get(id)}. ${title}`;
   const out = [
-    `# <a id="${PHASE_C_ADD.document.id}"></a>${PHASE_C_ADD.document.title}`, "",
+    `# ${PHASE_C_ADD.document.title}`, "",
     "Baseline Data and Application Architecture generated from evidence in one repository snapshot.", "",
     "| Repository | Branch | Source commit | ArchiMate profile |",
     "| --- | --- | --- | --- |",
@@ -65,7 +72,7 @@ export function createAddMarkdown(model: AddBaselineModel, overlay: AddReviewOve
 
   const dataIds = [PHASE_C_ADD.sections.dataBaseline.id, PHASE_C_ADD.sections.businessDataModel.id,
     PHASE_C_ADD.sections.logicalSchema.id, PHASE_C_ADD.sections.logicalDataModel.id, PHASE_C_ADD.sections.dataCrudMatrix.id];
-  if (dataIds.some(id => included.has(id))) out.push(`### <a id="${PHASE_C_ADD.dataArchitecture.id}"></a>${PHASE_C_ADD.dataArchitecture.title}`, "");
+  if (dataIds.some(id => included.has(id))) out.push(`<a id="${PHASE_C_ADD.dataArchitecture.id}"></a>`, "", `## ${PHASE_C_ADD.dataArchitecture.title}`, "");
   if (included.has(PHASE_C_ADD.sections.dataBaseline.id)) {
     out.push(heading(PHASE_C_ADD.sections.dataBaseline.id, PHASE_C_ADD.sections.dataBaseline.title), "", markdownText(model.narratives.dataBaseline), "");
   }
@@ -80,7 +87,7 @@ export function createAddMarkdown(model: AddBaselineModel, overlay: AddReviewOve
   }
   if (included.has(PHASE_C_ADD.sections.logicalSchema.id)) {
     out.push(heading(PHASE_C_ADD.sections.logicalSchema.id, PHASE_C_ADD.sections.logicalSchema.title), "",
-      "Declared Prisma attributes and relation fields. Multiplicity describes the field from its declaring entity.", "",
+      "Attributes and relations declared in a schema or backend model. Multiplicity describes the field on the declaring entity.", "",
       "| Entity | Field | Kind | Type / target | Multiplicity | Evidence |", "| --- | --- | --- | --- | --- | --- |");
     for (const row of logicalSchemaRows(model)) {
       out.push("| " + [row.entity, row.name, row.kind, row.type, row.multiplicity].map(cell).concat(evidenceLinks([row.evidence], makeEvidenceUrl)).join(" | ") + " |");
@@ -89,8 +96,7 @@ export function createAddMarkdown(model: AddBaselineModel, overlay: AddReviewOve
   }
   if (included.has(PHASE_C_ADD.sections.logicalDataModel.id)) {
     out.push(heading(PHASE_C_ADD.sections.logicalDataModel.id, PHASE_C_ADD.sections.logicalDataModel.title), "",
-      markdownText(dataViewNarrative.introduction), "", "The view contains data objects and associations identified in the analyzed source.", "",
-      "ArchiMate Information Structure Viewpoint relationship register", "", ...relationshipHeader,
+      markdownText(dataViewNarrative.introduction), "", ...relationshipHeader,
       ...dataView.relationships.map(edge => relationshipRow(edge, elements, makeEvidenceUrl)),
       "", "**Interpretation:** " + markdownText(dataViewNarrative.interpretation), "");
   }
@@ -111,12 +117,12 @@ export function createAddMarkdown(model: AddBaselineModel, overlay: AddReviewOve
   const appIds = [PHASE_C_ADD.sections.applicationDesign.id, PHASE_C_ADD.sections.applicationCatalog.id,
     PHASE_C_ADD.sections.logicalApplicationComponents.id, PHASE_C_ADD.sections.interfaceCatalog.id,
     PHASE_C_ADD.sections.applicationInteractions.id];
-  if (appIds.some(id => included.has(id))) out.push(`### <a id="${PHASE_C_ADD.applicationArchitecture.id}"></a>${PHASE_C_ADD.applicationArchitecture.title}`, "");
+  if (appIds.some(id => included.has(id))) out.push(`<a id="${PHASE_C_ADD.applicationArchitecture.id}"></a>`, "", `## ${PHASE_C_ADD.applicationArchitecture.title}`, "");
   if (included.has(PHASE_C_ADD.sections.applicationDesign.id)) {
     out.push(heading(PHASE_C_ADD.sections.applicationDesign.id, PHASE_C_ADD.sections.applicationDesign.title), "",
-      markdownText(model.narratives.applicationBaseline), "", markdownText(applicationViewNarrative.introduction), "",
-      "The view shows source-supported application components and relationships.", "",
-      "ArchiMate Application Cooperation Viewpoint relationship register", "", ...relationshipHeader,
+      markdownText(model.narratives.applicationBaseline), "");
+    if (applicationView.relationships.length) out.push(markdownText(applicationViewNarrative.introduction), "",
+      "**ArchiMate Application Cooperation View**", "", ...relationshipHeader,
       ...applicationView.relationships.map(edge => relationshipRow(edge, elements, makeEvidenceUrl)),
       "", "**Interpretation:** " + markdownText(applicationViewNarrative.interpretation), "");
   }
@@ -137,10 +143,13 @@ export function createAddMarkdown(model: AddBaselineModel, overlay: AddReviewOve
   }
   if (included.has(PHASE_C_ADD.sections.interfaceCatalog.id)) {
     out.push(heading(PHASE_C_ADD.sections.interfaceCatalog.id, PHASE_C_ADD.sections.interfaceCatalog.title), "",
-      "| Interface | Protocol | Contract | Provider | Consumer | Evidence |", "| --- | --- | --- | --- | --- | --- |");
+      "| Interface | Protocol | Provider | Consumer | Evidence |", "| --- | --- | --- | --- | --- |");
     for (const row of model.catalogs.interfaces) {
       const element = elements.get(row.elementId);
-      if (element) out.push(`| ${cell(element.name)} | ${cell(row.protocol ?? "")} | ${cell(row.contract ?? "")} | ${cell(mapping("provider", element.id))} | ${cell(mapping("consumer", element.id))} | ${evidenceLinks(element.evidence, makeEvidenceUrl)} |`);
+      if (element) {
+        const label = row.contract && row.contract !== element.name ? `${element.name} (${row.contract})` : element.name;
+        out.push(`| ${cell(label)} | ${cell(row.protocol ?? "")} | ${cell(mapping("provider", element.id))} | ${cell(mapping("consumer", element.id))} | ${evidenceLinks(element.evidence, makeEvidenceUrl)} |`);
+      }
     }
     out.push("");
   }
@@ -151,16 +160,16 @@ export function createAddMarkdown(model: AddBaselineModel, overlay: AddReviewOve
     out.push("");
   }
 
-  out.push("### Source and analysis notes", "",
+  out.push("## Source and analysis notes", "",
     "| Item | Value |", "| --- | --- |",
-    `| Repository snapshot | ${cell(model.snapshot.repository)} @ ${model.snapshot.commitSha} |`,
-    `| Branch | ${cell(model.snapshot.branch ?? "Not recorded")} |`,
     `| Source CKG SHA-256 | ${model.sourceCkgHash} |`,
     `| ADD model SHA-256 | ${modelHash} |`,
     `| Analyzer version | ${cell(model.generation.extractorVersion)} |`,
     `| Narrative assistance | ${cell(model.generation.llmOutcome + (model.generation.llmModel ? " · " + model.generation.llmModel : ""))} |`, "",
     "The application and data views use the same analyzed source snapshot. `Proven` and `Indicated` describe evidence confidence and do not change code-model resolution status.", "");
   const coverageNotes = addAnalyzerCoverageNotes(model);
-  if (coverageNotes.length) out.push("### Analyzer coverage", "", ...coverageNotes.map(item => "- " + markdownText(item, true)), "");
+  if (coverageNotes.length) out.push("### Analyzer coverage", "",
+    "<details>", `<summary>${coverageNotes.length} source-analysis notes</summary>`, "",
+    ...coverageNotes.map(item => "- " + markdownText(item, true)), "", "</details>", "");
   return out.join("\n");
 }

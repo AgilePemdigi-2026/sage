@@ -47,6 +47,14 @@ export function buildAddBaseline(input: { ccm: CcmV1; semantic: SemanticModel; s
 
   const semanticNodes = new Map(input.semantic.nodes.map(node => [node.id, node]));
   const semanticFeatures = new Map(input.semantic.features.map(feature => [feature.id, feature]));
+  const storeFeatures = new Map<string, Set<string>>();
+  for (const edge of input.semantic.edges) {
+    const feature = semanticNodes.get(edge.source)?.featureId;
+    if (!feature || semanticNodes.get(edge.target)?.kind !== "store") continue;
+    const features = storeFeatures.get(edge.target) ?? new Set<string>();
+    features.add(feature);
+    storeFeatures.set(edge.target, features);
+  }
   const appId = id("application", `${input.ccm.snapshot.repository}:${input.ccm.snapshot.commitSha}`);
   addElement({ id: appId, type: "ApplicationComponent", name: input.ccm.snapshot.repository.split("/").at(-1) ?? input.ccm.snapshot.repository,
     description: "System-level scope represented by the analyzed repository snapshot.", origin: "source", featureGroup: null, evidence: [], review: "unreviewed" });
@@ -91,10 +99,11 @@ export function buildAddBaseline(input: { ccm: CcmV1; semantic: SemanticModel; s
   for (const [nodeId, applicationId] of deploymentAppIds) semanticToArchimate.set(nodeId, applicationId);
   for (const node of input.semantic.nodes) {
     if (node.kind === "store") {
+      // A call-site hint alone identifies neither an ORM binding nor a unique data entity.
+      if (node.confidence === "indicated" && !node.dataIdentity && !node.evidence.some(span => span.role === "declaration")) continue;
       const dataId = id("data", node.id); mapSemanticElement(node.id, dataId);
-      const relatedFeatures = new Set(input.semantic.edges.filter(edge => edge.target === node.id)
-        .map(edge => semanticNodes.get(edge.source)?.featureId).filter((featureId): featureId is string => Boolean(featureId)));
-      const featureId = relatedFeatures.size === 1 ? [...relatedFeatures][0] : node.featureId;
+      const relatedFeatures = storeFeatures.get(node.id);
+      const featureId = relatedFeatures?.size === 1 ? relatedFeatures.values().next().value : node.featureId;
       addElement({ id: dataId, type: "DataObject", name: node.label, description: node.reason, origin: "source", ...(node.dataFields?.length ? { dataFields: node.dataFields } : {}), featureGroup: featureId ? semanticFeatures.get(featureId)?.label ?? null : null, evidence: uniqueEvidence(node.evidence), review: "unreviewed" });
       continue;
     }
@@ -226,7 +235,7 @@ export function buildAddBaseline(input: { ccm: CcmV1; semantic: SemanticModel; s
       update: operation("update"), delete: operation("delete"), evidence: uniqueEvidence(confirmed.flatMap(edge => edge.evidence)) };
   };
   const links = [...relationships.values()];
-  const applicationInteractions = links.filter(edge => edge.type === "FlowRelationship" &&
+  const applicationInteractions = links.filter(edge => edge.type === "FlowRelationship" && edge.confidence === "proven" && edge.evidence.length &&
     elements.get(edge.sourceId)?.type === "ApplicationComponent" && elements.get(edge.targetId)?.type === "ApplicationComponent")
     .map(edge => ({ sourceApplicationId: edge.sourceId, targetApplicationId: edge.targetId, mechanism: edge.label, evidence: edge.evidence }));
   // Access paths belong in the CRUD matrix. The ArchiMate Data Structure view
@@ -252,7 +261,9 @@ export function buildAddBaseline(input: { ccm: CcmV1; semantic: SemanticModel; s
       applicationData: [...accessByApplicationData].flatMap(([key, access]) => {
         const [applicationId, dataId] = key.split("\0");
         const application = appElements.find(item => item.id === applicationId);
-        return application && dataElements.some(item => item.id === dataId) ? [crud(application, dataId!, access)] : [];
+        if (!application || elements.get(dataId ?? "")?.type !== "DataObject") return [];
+        const row = crud(application, dataId!, access);
+        return [row.create, row.read, row.update, row.delete].includes("yes") ? [row] : [];
       }),
       applicationInteractions,
     },
@@ -261,8 +272,13 @@ export function buildAddBaseline(input: { ccm: CcmV1; semantic: SemanticModel; s
       applicationCooperation: { elementIds: [...new Set([...applicationViewElements.map(element => element.id), ...applicationViewEdges.flatMap(edge => [edge.sourceId, edge.targetId])])], relationshipIds: applicationViewEdges.map(edge => edge.id) },
     },
     narratives: {
-      dataBaseline: `Analisis menemukan ${dataElements.length} data object dari deklarasi dan akses data yang dikenali pada source repository.`,
-      applicationBaseline: `Snapshot repository memuat ${Math.max(0, appElements.length - 1)} build-backed service component yang dideklarasikan pada Docker Compose dan ${interfaces.length} interface. Functional decomposition diturunkan dari source yang dikenali; deklarasi konfigurasi tidak membuktikan service aktif saat runtime.`,
+      dataBaseline: dataElements.length ? `Analisis menemukan ${dataElements.length} data object yang didukung oleh deklarasi atau akses data pada source repository.` : "",
+      applicationBaseline: [
+        interfaces.length ? `Snapshot memuat ${interfaces.length} interface yang dideklarasikan pada source atau kontrak API.` : "",
+        deploymentNodes.length ? `Docker Compose mendeklarasikan ${deploymentNodes.length} komponen aplikasi dengan build context.` : "",
+        [...elements.values()].some(element => element.type === "ApplicationFunction" || element.type === "ApplicationService")
+          ? "Dekomposisi fungsional merangkum fungsi backend dan layanan yang dapat ditelusuri ke source." : "",
+      ].filter(Boolean).join(" "),
       dataViewIntroduction: "",
       dataViewInterpretation: "",
       applicationViewIntroduction: "",

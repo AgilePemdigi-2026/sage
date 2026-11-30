@@ -148,6 +148,7 @@ async function main(): Promise<void> {
   let baselineGenerated = false;
   let generateCount = 0;
   let consentReceived: boolean | null = null;
+  let generationFailure = true;
   let delayPatch = false;
   let resolvePatchStarted!: () => void;
   const patchStarted = new Promise<void>(resolve => { resolvePatchStarted = resolve; });
@@ -192,6 +193,11 @@ async function main(): Promise<void> {
       if (route.request().method() === "POST") {
         const request = route.request().postDataJSON() as { allowLlm?: unknown };
         assert.equal(typeof request.allowLlm, "boolean", "ADD generation requires an explicit boolean consent value");
+        if (generationFailure) {
+          generationFailure = false;
+          await fulfill(route, 503, { error: { code: "ADD_SAVE_UNAVAILABLE", message: "Dokumen berhasil disusun, tetapi penyimpanan hasil gagal.", details: { nextStep: "Jalankan Generate ADD lagi dari halaman ini." } }, requestId: "qa-add-save-request" });
+          return;
+        }
         generateCount += 1;
         consentReceived = request.allowLlm === true;
         baselineGenerated = true;
@@ -212,6 +218,10 @@ async function main(): Promise<void> {
     await generateButton.waitFor();
     const consentCheckbox = page.getByRole("checkbox", { name: /Bantu narasi dengan LLM kampus/iu });
     assert.equal(await consentCheckbox.isChecked(), false, "LLM assistance is opt-in and disabled by default");
+    await generateButton.click();
+    const generationAlert = page.getByRole("alert").filter({ hasText: "penyimpanan hasil gagal" });
+    await generationAlert.waitFor();
+    assert.match(await generationAlert.innerText(), /Jalankan Generate ADD lagi.*ID permintaan qa-add-save-request/su);
     await generateButton.click();
     await page.getByRole("heading", { name: "Architecture Definition Documents", exact: true }).waitFor();
     await page.getByRole("heading", { name: "Baseline Data Architecture" }).waitFor();

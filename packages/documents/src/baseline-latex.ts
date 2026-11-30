@@ -26,7 +26,8 @@ function breakableTex(value: string): string {
       const punctuationBreak = /[\/._-]/u.test(character);
       // Permit a line break inside long names and identifiers before TeX has
       // to push them through a narrow catalog cell or past its border.
-      const wordBreak = characters.length >= 16 && index > 0 && index < characters.length - 4 && index % 8 === 0;
+      const minimum = /^[A-Z0-9]+$/u.test(token) ? 9 : 12;
+      const wordBreak = characters.length >= minimum && (index + 1) % 5 === 0 && index < characters.length - 2;
       return escaped + (punctuationBreak || wordBreak ? "\\allowbreak{}" : "");
     }).join("");
   }).join("");
@@ -53,7 +54,14 @@ function evidence(spans: EvidenceSpan[], makeUrl: LatexEvidenceUrlBuilder): stri
 }
 
 function table(headers: string[], rows: string[][], widths: string[]): string {
-  const spec = widths.map(width => `>{\\centering\\arraybackslash}p{${width}}`).join("|");
+  const weights = widths.map(width => Number.parseFloat(width));
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  // Reserve both sides of each cell plus one rule per boundary before distributing the content width.
+  const overhead = `${widths.length * 2}\\tabcolsep-${widths.length + 1}\\arrayrulewidth-1pt`;
+  const spec = weights.map(weight => {
+    const fraction = Math.floor(weight / total * 100_000) / 100_000;
+    return `>{\\centering\\arraybackslash}p{${fraction}\\dimexpr\\linewidth-${overhead}\\relax}`;
+  }).join("|");
   const renderRow = (row: string[]) => row.join(" & ") + " \\\\ \\hline";
   const renderHeader = (row: string[]) => row.join(" & ") + " \\\\ \\hline";
   return [
@@ -287,10 +295,10 @@ export function createAddLatex(model: AddBaselineModel, overlay: AddReviewOverla
   );
   if (included.has(PHASE_C_ADD.sections.logicalSchema.id)) dataSections.push(
     section(PHASE_C_ADD.sections.logicalSchema.id, PHASE_C_ADD.sections.logicalSchema.title),
-    "Declared Prisma attributes and relation fields. Multiplicity describes the field from its declaring entity. See Visual Paradigm's logical data modeling guide and Prisma's relation documentation.",
+    "Attributes and relations declared in a schema or backend model. Multiplicity describes the field on the declaring entity.",
     table(["Entity", "Field", "Kind", "Type / target", "Multiplicity", "Evidence"], logicalSchemaRows(model).map(row =>
       [row.entity, row.name, row.kind, row.type, row.multiplicity].map(breakableTex).concat(evidence([row.evidence], makeEvidenceUrl))),
-    ["2.3cm", "2.2cm", "1.7cm", "2.6cm", "2.1cm", "2.6cm"]),
+    ["2.3cm", "2.2cm", "2.0cm", "2.6cm", "2.1cm", "2.6cm"]),
   );
   if (included.has(PHASE_C_ADD.sections.logicalDataModel.id)) dataSections.push(
     "\\Needspace{13cm}", section(PHASE_C_ADD.sections.logicalDataModel.id, PHASE_C_ADD.sections.logicalDataModel.title),
@@ -309,8 +317,11 @@ export function createAddLatex(model: AddBaselineModel, overlay: AddReviewOverla
   );
   const appSections: string[] = [];
   if (included.has(PHASE_C_ADD.sections.applicationDesign.id)) appSections.push(
-    "\\Needspace{13cm}", section(PHASE_C_ADD.sections.applicationDesign.id, PHASE_C_ADD.sections.applicationDesign.title),
+    applicationView.relationships.length ? "\\Needspace{13cm}" : "\\Needspace{3cm}",
+    section(PHASE_C_ADD.sections.applicationDesign.id, PHASE_C_ADD.sections.applicationDesign.title),
     `\\noindent ${tex(model.narratives.applicationBaseline)}`, "\\medskip",
+  );
+  if (included.has(PHASE_C_ADD.sections.applicationDesign.id) && applicationView.relationships.length) appSections.push(
     `\\noindent ${tex(addViewNarratives(model, "applicationCooperation").introduction)}`,
     "\\par\\smallskip{\\footnotesize The view shows source-supported application components and relationships.}",
     "\\setcounter{figure}{0}", `\\noindent{\\footnotesize ${tex(coreViewNote())}}`,
@@ -325,7 +336,7 @@ export function createAddLatex(model: AddBaselineModel, overlay: AddReviewOverla
   );
   if (included.has(PHASE_C_ADD.sections.logicalApplicationComponents.id)) appSections.push(
     section(PHASE_C_ADD.sections.logicalApplicationComponents.id, PHASE_C_ADD.sections.logicalApplicationComponents.title),
-    table(["Application", "Feature group", "Function / service", "Description", "Evidence"], functions, ["1.8cm", "3.1cm", "2.4cm", "3.1cm", "3.7cm"]),
+    table(["Application", "Feature group", "Function / service", "Description", "Evidence"], functions, ["2.15cm", "2.85cm", "2.4cm", "3.1cm", "3.6cm"]),
   );
   if (included.has(PHASE_C_ADD.sections.interfaceCatalog.id)) appSections.push(
     section(PHASE_C_ADD.sections.interfaceCatalog.id, PHASE_C_ADD.sections.interfaceCatalog.title),
@@ -360,7 +371,7 @@ export function createAddLatex(model: AddBaselineModel, overlay: AddReviewOverla
       ["Analyzer version", tex(model.generation.extractorVersion)],
       ["Narrative assistance", tex(model.generation.llmOutcome + (model.generation.llmModel ? " · " + model.generation.llmModel : ""))],
     ], ["3.8cm", "9.7cm"]),
-    ...(coverageNotes.length ? ["\\noindent\\textbf{Analyzer coverage}", ...coverageNotes.map(item => `\\par\\noindent\\textbullet\\ ${tex(item)}`)] : []),
+    ...(coverageNotes.length ? ["\\noindent\\textbf{Analyzer coverage}", ...coverageNotes.map(item => `\\par\\noindent\\textbullet\\ ${breakableTex(item)}`)] : []),
     "\\end{document}", "",
   ].join("\n\n");
 }
