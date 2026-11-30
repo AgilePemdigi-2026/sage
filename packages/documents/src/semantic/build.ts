@@ -13,11 +13,11 @@ import { explainExtractedEdge } from "./explanations.ts";
 
 /** Build deterministic source-grounded semantics; there are no model/network calls. */
 export function buildSemanticModel(input: SemanticInput): SemanticModel {
-  const next = extractNext(input);
+  const dataArtifacts = extractDataArtifacts(input);
+  const next = extractNext(input, dataArtifacts.nodes);
   const laravel = extractLaravel(input);
   const nodeHttp = extractNodeHttp(input);
   const pythonFastApi = extractPythonFastApi(input);
-  const dataArtifacts = extractDataArtifacts(input);
   const sqlAccess = extractSqlAccess(input, dataArtifacts.nodes, [...next.nodes, ...laravel.nodes, ...nodeHttp.nodes, ...pythonFastApi.nodes]);
   const dockerCompose = extractDockerCompose(input);
   const fragments = [next, laravel, nodeHttp, pythonFastApi, dataArtifacts, sqlAccess, dockerCompose];
@@ -39,7 +39,7 @@ export function buildSemanticModel(input: SemanticInput): SemanticModel {
   const snapshot = JSON.parse(JSON.stringify(input.ccm.snapshot)) as SemanticModel["snapshot"];
   const value: SemanticModel = {
     schemaVersion: "sage-semantic-v2",
-    extractorVersion: "0.6.7",
+    extractorVersion: "0.6.8",
     sourceCkgHash: input.sourceCkgHash,
     snapshot,
     documentation: analyzeDocumentation({ sources: input.documentationSources ?? {}, snapshotPaths: input.snapshotPaths ?? [...new Set([

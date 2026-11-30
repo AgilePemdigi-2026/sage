@@ -42,6 +42,173 @@ model Post {
 }
 `;
 
+test("Prisma uses one declared entity for verified operations and a matching managed migration", async () => {
+  const { add } = await project([
+    file("package.json", JSON.stringify({ dependencies: { "@prisma/client": "6.0.0" } })),
+    file("tsconfig.json", JSON.stringify({ compilerOptions: { paths: { "@/*": ["./src/*"] } } })),
+    file("prisma/schema.prisma", prismaSchema),
+    file("prisma/migrations/20260101_init/migration.sql", 'CREATE TABLE "Post" ("id" TEXT);'),
+    file("external/schema.sql", 'CREATE TABLE "Post" ("id" TEXT);'),
+    file("src/db.ts", 'import { PrismaClient } from "@prisma/client"; export const prisma = new PrismaClient();'),
+    file("src/app/api/posts/route.ts", `import { prisma } from "@/db";
+export const POST = wrapper(async () => {
+  await prisma.post.create({ data: {} });
+  return prisma.$transaction(async (tx) => {
+    await tx.post.updateMany({ data: {} });
+    return new Response();
+  });
+});
+export async function GET(prisma: any) { await prisma.user.delete({}); return new Response(); }
+export async function DELETE() { return new Response(); await prisma.post.delete({}); }
+`),
+  ]);
+  const objects = add.elements.filter(element => element.type === "DataObject");
+  assert.equal(objects.filter(element => element.name === "Post").length, 2, "only the exact managed migration is folded into the ORM declaration");
+  const row = add.matrices.applicationData[0]!;
+  assert.equal(add.matrices.applicationData.length, 1);
+  assert.equal(objects.find(element => element.id === row.dataId)?.dataFields?.[0]?.name, "id");
+  assert.equal(row.create, "yes");
+  assert.equal(row.update, "yes");
+  assert.equal(row.delete, "unknown", "shadowed receivers and unreachable calls never establish a delete operation");
+  assert.ok(row.evidence.some(ref => ref.filePath === "src/app/api/posts/route.ts"));
+});
+
+test("Python binds multi-symbol imports under a package root and records only executed SQLAlchemy operations", async () => {
+  const { add } = await project([
+    file("backend/app/models.py", `from sqlalchemy import Column, Integer, String
+from sqlalchemy.orm import declarative_base
+Base = declarative_base()
+class Task(Base):
+    __tablename__ = "tasks"
+    id = Column(Integer, primary_key=True)
+    title = Column(String(100), nullable=True)
+class Project(Base):
+    __tablename__ = "projects"
+    id = Column(Integer, primary_key=True)
+`),
+    file("backend/app/backend.py", `from sqlalchemy import select, delete
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.models import Project, Task as WorkItem
+
+async def run(db: AsyncSession):
+    stmt = select(WorkItem)
+    records = await db.execute(stmt)
+    await db.execute(delete(Project))
+    task = WorkItem(title="new")
+    db.add(task)
+
+async def not_bound(db):
+    await db.execute(delete(WorkItem))
+
+async def overridden(db: AsyncSession):
+    delete = some_other_function
+    await db.execute(delete(WorkItem))
+
+async def detached(db: AsyncSession):
+    task = await db.get(WorkItem, 1)
+    db.add(task)
+`),
+  ]);
+  const data = (name: string) => add.elements.find(element => element.type === "DataObject" && element.name === name)!;
+  const rows = new Map(add.matrices.applicationData.map(row => [row.dataId, row]));
+  assert.equal(rows.get(data("Task").id)?.read, "yes");
+  assert.equal(rows.get(data("Task").id)?.create, "yes");
+  assert.equal(rows.get(data("Task").id)?.delete, "unknown");
+  assert.equal(rows.get(data("Project").id)?.delete, "yes");
+  assert.deepEqual(data("Task").dataFields?.map(field => [field.name, field.multiplicity]).sort(), [["id", "1"], ["title", "0..1"]]);
+});
+
+test("Laravel logical fields replay literal up migrations and omit removed columns", async () => {
+  const migration = (body: string) => `<?php
+use Illuminate\\Database\\Migrations\\Migration;
+use Illuminate\\Database\\Schema\\Blueprint;
+use Illuminate\\Support\\Facades\\Schema;
+return new class extends Migration {
+    public function up(): void { ${body} }
+    public function down(): void { Schema::dropIfExists('posts'); }
+};
+`;
+  const { add } = await project([
+    file("app/Models/Post.php", `<?php
+namespace App\\Models;
+use Illuminate\\Database\\Eloquent\\Model;
+class Post extends Model {
+    protected $table = 'posts';
+    public function comments() { return $this->hasMany(Comment::class); }
+}`),
+    file("app/Models/Comment.php", `<?php
+namespace App\\Models;
+use Illuminate\\Database\\Eloquent\\Model;
+class Comment extends Model {
+    protected $table = 'comments';
+    public function post() { return $this->belongsTo(Post::class); }
+}`),
+    file("database/migrations/20260101_create_posts.php", migration("Schema::create('posts', function (Blueprint $table) { $table->id(); $table->text('body')->nullable(); $table->string('legacy'); });")),
+    file("database/migrations/20260102_update_posts.php", migration("Schema::table('posts', function (Blueprint $table) { $table->dropColumn('legacy'); $table->string('title'); });")),
+  ]);
+  const post = add.elements.find(element => element.type === "DataObject" && element.name === "Post")!;
+  assert.deepEqual(post.dataFields?.map(field => [field.name, field.multiplicity]), [["id", "1"], ["body", "0..1"], ["title", "1"]]);
+  assert.equal(add.views.dataStructure.relationshipIds.length, 1);
+  assert.equal(add.matrices.applicationData.length, 0, "a migration and relationship declaration are not runtime CRUD");
+});
+
+test("SQL logical fields incorporate literal migrations and foreign keys within one scope", async () => {
+  const { add } = await project([
+    file("src/app.ts", "export const application = 'Fixture';"),
+    file("db/migrations/001.sql", `CREATE TABLE project (id uuid, title text, PRIMARY KEY (id));
+CREATE TABLE task (id uuid PRIMARY KEY, old_label text, note text DEFAULT 'NOT NULL');
+`),
+    file("db/migrations/002.sql", `ALTER TABLE task ADD COLUMN project_id uuid, DROP COLUMN old_label;
+ALTER TABLE task ALTER COLUMN project_id SET NOT NULL;
+ALTER TABLE task ADD CONSTRAINT task_project_fk FOREIGN KEY (project_id) REFERENCES project(id);
+`),
+    file("other/schema.sql", "CREATE TABLE project (id BIGINT);"),
+  ]);
+  const task = add.elements.find(element => element.name === "Task")!;
+  assert.deepEqual(task.dataFields?.map(field => [field.name, field.type, field.multiplicity]), [
+    ["id", "UUID", "1"], ["note", "TEXT", "0..1"], ["project_id", "UUID", "1"],
+  ]);
+  const projectModel = add.elements.find(element => element.name === "Project" && element.evidence[0]?.filePath === "db/migrations/001.sql")!;
+  assert.equal(projectModel.dataFields?.[0]?.multiplicity, "1");
+  assert.ok(add.relationships.some(edge => edge.sourceId === task.id && edge.targetId === projectModel.id && edge.evidence[0]?.filePath === "db/migrations/002.sql"));
+});
+
+test("Laravel expands literal resource routes and recognizes mutations of a route-bound model", async () => {
+  const { add } = await project([
+    file("routes/web.php", `<?php
+use Illuminate\\Support\\Facades\\Route;
+use App\\Http\\Controllers\\TicketController;
+Route::prefix('admin')->middleware('auth')->group(function () {
+    Route::apiResource('tickets', TicketController::class)
+        ->parameters(['tickets' => 'ticket'])->only(['store','update','destroy']);
+});
+`),
+    file("app/Models/Ticket.php", `<?php
+namespace App\\Models;
+use Illuminate\\Database\\Eloquent\\Model;
+class Ticket extends Model {}
+`),
+    file("app/Http/Controllers/TicketController.php", `<?php
+namespace App\\Http\\Controllers;
+use App\\Models\\Ticket;
+use Illuminate\\Support\\Facades\\DB;
+class TicketController {
+    public function store() { DB::transaction(function () { return Ticket::create([]); Ticket::destroy(1); }); }
+    public function update(Ticket $ticket) { return DB::transaction(function () use ($ticket) { return $ticket->update([]); }); }
+    public function destroy(Ticket $ticket) { $ticket = another_object(); return $ticket->delete(); }
+    public function show(Ticket $ticket) { return $ticket; }
+}
+`),
+  ]);
+  const row = add.matrices.applicationData[0]!;
+  assert.equal(row.create, "yes");
+  assert.equal(row.update, "yes");
+  assert.equal(row.delete, "unknown");
+  const interfaces = add.elements.filter(element => element.type === "ApplicationInterface");
+  assert.ok(interfaces.some(element => element.name.includes("/admin/tickets/{ticket}")));
+  assert.ok(!interfaces.some(element => element.name.includes("GET") || element.name.includes("/create")));
+});
+
 function project(files: SnapshotFile[], sourceSnapshot = snapshot) {
   const analyzed = analyzeSnapshotSources({ snapshot: sourceSnapshot, files });
   return analyzed.then(result => {

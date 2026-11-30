@@ -23,7 +23,21 @@ import { DOCUMENT_SECTION_IDS, DocumentMetrics, DocumentToc } from "./add-docume
 
 type ApiRecord = { id: string; analysisId: string; modelHash: string; sourceCkgHash: string; model: AddBaselineModel; revision: number; overlay: AddReviewOverlay; accountKey: string };
 type PageState = "loading" | "not-generated" | "ready" | "error";
-type AddResponse = { data?: unknown; error?: { message?: string; code?: string } };
+type AddResponse = { data?: unknown; error?: { message?: string; code?: string; details?: { nextStep?: string } }; requestId?: string };
+type AddProblem = { message: string; code?: string; nextStep?: string; requestId?: string };
+
+function addProblem(body: AddResponse | null, fallback: string): AddProblem {
+  return {
+    message: body?.error?.message ?? fallback,
+    code: body?.error?.code,
+    nextStep: body?.error?.details?.nextStep ?? "Periksa koneksi, lalu coba lagi.",
+    requestId: body?.requestId,
+  };
+}
+
+function ProblemDetails({ problem }: { problem: AddProblem }) {
+  return <>{problem.message}{problem.nextStep ? <><br />{problem.nextStep}</> : null}{problem.requestId ? <><br /><small>ID permintaan <code>{problem.requestId}</code></small></> : null}</>;
+}
 
 /** Konteks analisis untuk page head (dibaca server lewat readAnalysisHead). Opsional: tanpa konteks, tampilan lama dipakai. */
 export type AddPageContext = AnalysisHeadData;
@@ -460,19 +474,20 @@ function ReviewEditor({ model, overlay, update, reset, markReviewed, save, savin
 
 function ExportPanel({ model, modelHash, overlay, analysisId, accountKey }: { model: AddBaselineModel; modelHash: string; overlay: AddReviewOverlay; analysisId: string; accountKey: string }) {
   const [pdfBusy, setPdfBusy] = useState(false);
-  const [pdfError, setPdfError] = useState("");
+  const [pdfError, setPdfError] = useState<AddProblem | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const closeToast = useCallback(() => setToast(null), []);
   const downloadPdf = async () => {
     setPdfBusy(true);
-    setPdfError("");
+    setPdfError(null);
     try {
       const response = await fetch(`/api/analyses/${encodeURIComponent(analysisId)}/add/pdf`, {
         headers: { "X-SAGE-Account": accountKey }, cache: "no-store",
       });
       if (!response.ok) {
-        const body = await response.json();
-        throw new Error(body.error?.message ?? "PDF belum dapat diunduh.");
+        const body = await response.json().catch(() => null) as AddResponse | null;
+        setPdfError(addProblem(body, "Server tidak mengirim file PDF. Unduh LaTeX atau Markdown jika masalah berlanjut."));
+        return;
       }
       const href = URL.createObjectURL(await response.blob());
       const anchor = document.createElement("a");
@@ -481,8 +496,8 @@ function ExportPanel({ model, modelHash, overlay, analysisId, accountKey }: { mo
       anchor.click();
       window.setTimeout(() => URL.revokeObjectURL(href), 1000);
       setToast("File siap diunduh: PDF");
-    } catch (error) {
-      setPdfError(error instanceof Error ? error.message : "PDF belum dapat diunduh.");
+    } catch {
+      setPdfError(addProblem(null, "Koneksi terputus saat mengunduh PDF."));
     } finally {
       setPdfBusy(false);
     }
@@ -502,18 +517,16 @@ function ExportPanel({ model, modelHash, overlay, analysisId, accountKey }: { mo
     window.setTimeout(() => URL.revokeObjectURL(href), 1000);
     setToast("File siap diunduh: LaTeX");
   };
-  return <section className={`${styles.sectionCard} ${styles.exportPanel}`} id="export" aria-labelledby="export-title"><div><h2 id="export-title">Export Architecture Definition Document (ADD)</h2><p>Markdown and LaTeX use the same Phase C baseline, repository snapshot, review overlay, catalogs, matrices, and evidence links. PDF is compiled from the LaTeX template using the saved baseline and review.</p></div><div className={styles.exportActions}><button className={styles.primaryButton} type="button" onClick={downloadMarkdown}>Download Markdown</button><button className={styles.secondaryButton} type="button" onClick={downloadLatex}>Download LaTeX</button><button className={styles.primaryButton} type="button" disabled={pdfBusy} aria-busy={pdfBusy || undefined} onClick={() => void downloadPdf()}>{pdfBusy ? <><Spinner />Membuat PDF…</> : "Download PDF"}</button></div>{pdfError ? <p role="alert">{pdfError}</p> : null}<Toast message={toast} onClose={closeToast} /></section>;
+  return <section className={`${styles.sectionCard} ${styles.exportPanel}`} id="export" aria-labelledby="export-title"><div><p className={styles.eyebrow}>EXPORT</p><h2 id="export-title">Export Architecture Definition Document</h2><p>Ketiga format memakai snapshot dan evidence yang sama. PDF dikompilasi dari LaTeX.</p></div><div className={styles.exportActions}><button className={styles.primaryButton} type="button" onClick={downloadMarkdown}>Download Markdown</button><button className={styles.secondaryButton} type="button" onClick={downloadLatex}>Download LaTeX</button><button className={styles.primaryButton} type="button" disabled={pdfBusy} onClick={() => void downloadPdf()}>{pdfBusy ? "Membuat PDF…" : "Download PDF"}</button></div>{pdfError ? <p role="alert"><ProblemDetails problem={pdfError} /></p> : null}<Toast message={toast} onClose={closeToast} /></section>;
 }
 
 export function AddWorkspace({ analysisId, accountKey, context }: { analysisId: string; accountKey: string; context?: AddPageContext }) {
   const [state, setState] = useState<PageState>("loading");
   const [data, setData] = useState<ApiRecord | null>(null);
   const [overlay, setOverlay] = useState<AddReviewOverlay>(emptyAddReviewOverlay());
-  const [error, setError] = useState<string | null>(null);
-  // Kode error dari API (mis. ADD_NOT_READY) hanya untuk memilih tampilan state; logika muat tidak berubah.
-  const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [error, setError] = useState<AddProblem | null>(null);
   const [generating, setGenerating] = useState(false);
-  const [generateError, setGenerateError] = useState<string | null>(null);
+  const [generateError, setGenerateError] = useState<AddProblem | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -531,26 +544,34 @@ export function AddWorkspace({ analysisId, accountKey, context }: { analysisId: 
       const session = await fetch("/api/auth/session", { headers: { "X-SAGE-Account": accountKey }, credentials: "same-origin", cache: "no-store", signal: controller.signal });
       const sessionBody = await session.json() as AddResponse;
       if (generation.current !== token) return;
-      setState("loading"); setData(null); setError(null); setErrorCode(null); setSaveError(null); setSaveMessage(null);
-      if (session.status === 401 || !session.ok || !isRecord(sessionBody.data) || sessionBody.data.accountKey !== accountKey) { window.location.replace("/login?error=session"); return; }
+      setState("loading"); setData(null); setError(null); setSaveError(null); setSaveMessage(null);
+      if (!session.ok && session.status !== 401) throw new Error("Session service unavailable");
+      if (session.status === 401 || !isRecord(sessionBody.data) || sessionBody.data.accountKey !== accountKey) { window.location.replace("/login?error=session"); return; }
       const response = await fetch(`/api/analyses/${encodeURIComponent(analysisId)}/add`, { headers: { "X-SAGE-Account": accountKey }, credentials: "same-origin", cache: "no-store", signal: controller.signal });
-      const body = await response.json() as AddResponse;
+      const body = await response.json().catch(() => ({})) as AddResponse;
       if (generation.current !== token) return;
       if (response.status === 401) { window.location.replace("/login?error=session"); return; }
       if (response.status === 409 && isRecord(body.data) && body.data.status === "not-generated") { setState("not-generated"); return; }
-      if (!response.ok) throw Object.assign(new Error(body.error?.message ?? "ADD belum dapat dimuat."), { code: body.error?.code });
+      if (!response.ok) {
+        setError(addProblem(body, "Server gagal mengirim hasil ADD."));
+        setState("error");
+        return;
+      }
       const parsed = parseApiRecord(body.data, analysisId, accountKey);
-      if (!parsed) throw new Error("Snapshot ADD tidak cocok dengan akun atau format hasil.");
+      if (!parsed) {
+        setError({ message: "Format dokumen atau akun pemilik hasil tidak sesuai.", nextStep: "Buka analisis dari riwayat akun aktif. Jalankan analisis baru jika dokumen lama tetap gagal dimuat." });
+        setState("error");
+        return;
+      }
       const finalSession = await fetch("/api/auth/session", { headers: { "X-SAGE-Account": accountKey }, credentials: "same-origin", cache: "no-store", signal: controller.signal });
       const finalBody = await finalSession.json() as AddResponse;
-      if (finalSession.status === 401 || !finalSession.ok || !isRecord(finalBody.data) || finalBody.data.accountKey !== accountKey) { window.location.replace("/login?error=session"); return; }
+      if (!finalSession.ok && finalSession.status !== 401) throw new Error("Session service unavailable");
+      if (finalSession.status === 401 || !isRecord(finalBody.data) || finalBody.data.accountKey !== accountKey) { window.location.replace("/login?error=session"); return; }
       if (generation.current !== token) return;
       setData(parsed); setOverlay(parsed.overlay); setState("ready");
-    } catch (cause) {
+    } catch {
       if (controller.signal.aborted || generation.current !== token) return;
-      setError(cause instanceof Error ? cause.message : "ADD belum dapat dimuat.");
-      const code = cause instanceof Error ? (cause as Error & { code?: unknown }).code : undefined;
-      setErrorCode(typeof code === "string" ? code : null);
+      setError(addProblem(null, "Koneksi ke layanan SAGE terputus saat memuat ADD."));
       setState("error");
     } finally { if (aborter.current === controller) aborter.current = null; }
   }, [analysisId, accountKey]);
@@ -562,7 +583,7 @@ export function AddWorkspace({ analysisId, accountKey, context }: { analysisId: 
         const response = await fetch("/api/auth/session", { headers: { "X-SAGE-Account": accountKey }, credentials: "same-origin", cache: "no-store" });
         const body = await response.json() as AddResponse;
         if (!active) return;
-        if (!response.ok || !isRecord(body.data) || body.data.accountKey !== accountKey) { setData(null); window.location.replace("/login?error=session"); }
+        if (response.status === 401 || (response.ok && isRecord(body.data) && body.data.accountKey !== accountKey)) { setData(null); window.location.replace("/login?error=session"); }
       } catch { /* A transient session probe does not replace the displayed snapshot. */ }
     };
     void Promise.resolve().then(() => { if (active) return load(); });
@@ -579,7 +600,8 @@ export function AddWorkspace({ analysisId, accountKey, context }: { analysisId: 
     try {
       const session = await fetch("/api/auth/session", { headers: { "X-SAGE-Account": accountKey }, credentials: "same-origin", cache: "no-store" });
       const sessionBody = await session.json() as AddResponse;
-      if (session.status === 401 || !session.ok || !isRecord(sessionBody.data) || sessionBody.data.accountKey !== accountKey) {
+      if (!session.ok && session.status !== 401) throw new Error("Session service unavailable");
+      if (session.status === 401 || !isRecord(sessionBody.data) || sessionBody.data.accountKey !== accountKey) {
         window.location.replace("/login?error=session");
         return;
       }
@@ -590,15 +612,18 @@ export function AddWorkspace({ analysisId, accountKey, context }: { analysisId: 
         credentials: "same-origin",
         cache: "no-store",
       });
-      const body = await response.json() as AddResponse;
+      const body = await response.json().catch(() => ({})) as AddResponse;
       if (response.status === 401) {
         window.location.replace("/login?error=session");
         return;
       }
-      if (!response.ok) throw new Error(body.error?.message ?? "ADD belum dapat dibuat. Coba lagi.");
+      if (!response.ok) {
+        setGenerateError(addProblem(body, "Server tidak mengirim hasil Generate ADD."));
+        return;
+      }
       await load();
-    } catch (cause) {
-      setGenerateError(cause instanceof Error ? cause.message : "ADD belum dapat dibuat. Coba lagi.");
+    } catch {
+      setGenerateError(addProblem(null, "Koneksi ke layanan SAGE terputus saat membuat ADD."));
     } finally {
       setGenerating(false);
     }
@@ -628,10 +653,11 @@ export function AddWorkspace({ analysisId, accountKey, context }: { analysisId: 
   const activeModel = reviewedModel;
   const contents = activeModel ? phaseCAddContents(activeModel) : [];
   const included = activeModel ? includedAddSections(activeModel) : new Set<string>();
+  const hasApplicationDiagram = Boolean(activeModel && projectCoreBaselineView(activeModel, "applicationCooperation").relationships.length);
   // Bagian yang paling terlihat: menyorot daftar isi dan mengisi panel kanan (presentasi saja).
   const activeSection = useVisibleSection(DOCUMENT_SECTION_IDS, pageState === "ready" && Boolean(visibleData));
   const analysisHref = `/analyses/${encodeURIComponent(analysisId)}`;
-  const notReady = pageState === "error" && errorCode === "ADD_NOT_READY";
+  const notReady = pageState === "error" && ["ADD_NOT_READY", "ADD_ANALYSIS_RUNNING", "ADD_ANALYSIS_FAILED", "ADD_SOURCE_MISSING", "ADD_SOURCE_MISMATCH"].includes(error?.code ?? "");
   const analysisActive = context?.status === "QUEUED" || context?.status === "RUNNING";
   const shortSha = context?.commitSha.slice(0, 7);
   const documentHeader = activeModel ? <header className={styles.pageHeader} id={PHASE_C_ADD.document.id}>
@@ -654,11 +680,11 @@ export function AddWorkspace({ analysisId, accountKey, context }: { analysisId: 
 
       {pageState === "error" && notReady ? <section className={states.card} aria-labelledby="add-not-ready-title">
         <h2 id="add-not-ready-title" className={states.heading}>{analysisActive ? "Analisis belum selesai" : "Hasil analisis belum siap untuk ADD"}</h2>
-        <EmptyState role="status" icon="fileText" action={<Button href={analysisHref} variant="secondary" arrow>Buka progres analisis</Button>}>{error}</EmptyState>
+        <EmptyState role="status" icon="fileText" action={<Button href={analysisHref} variant="secondary" arrow>Buka progres analisis</Button>}>{error ? <ProblemDetails problem={error} /> : null}</EmptyState>
       </section> : null}
 
       {pageState === "error" && !notReady ? <section className={states.card}>
-        <EmptyState tone="error" role="alert" icon="fileText" title="ADD belum dapat dimuat" action={<Button variant="secondary" onClick={() => void load()}>Coba lagi</Button>}>{errorCode ? <><code>{errorCode}</code> — </> : null}{error}</EmptyState>
+        <EmptyState tone="error" role="alert" icon="fileText" title="ADD belum dapat dimuat" action={<Button variant="secondary" onClick={() => void load()}>Coba lagi</Button>}>{error ? <ProblemDetails problem={error} /> : null}</EmptyState>
       </section> : null}
 
       {pageState === "not-generated" ? <div className={states.columns}>
@@ -682,7 +708,7 @@ export function AddWorkspace({ analysisId, accountKey, context }: { analysisId: 
               <p id="add-llm-consent-details">Jika dicentang, SAGE mengirim ringkasan fakta ADD yang dibatasi (maksimal 20 entri per kategori: nama aplikasi/fungsi/data/interface, ID elemen, owner atau protokol yang tersedia, label relasi, dan fakta diagram terbatas). Nama interface bisa memuat route API bila route itu nama interface yang diekstrak. Source code, isi file, path file repository, rentang evidence, URL repository, SHA commit, dan kredensial tidak dikirim. LLM hanya menulis ringkasan baseline dan empat deskripsi diagram singkat; LLM tidak dapat mengubah fakta arsitektur atau evidence. Jika gagal atau belum dikonfigurasi, SAGE memakai narasi deterministik. Tinjau teks sebelum ekspor. Tanpa centang, tidak ada permintaan ke LLM.</p>
             </details>
           </div>
-          {generateError ? <p className={states.alert} role="alert">{generateError}</p> : null}
+          {generateError ? <p className={states.alert} role="alert"><ProblemDetails problem={generateError} /></p> : null}
           <Button size="lg" block loading={generating} onClick={() => void generateBaseline()}>{generating ? "Menyusun baseline…" : "Generate ADD baseline"}</Button>
         </section>
         <section className={`${states.card} ${states.resultPanel}`} aria-labelledby="add-result-title">
@@ -706,7 +732,7 @@ export function AddWorkspace({ analysisId, accountKey, context }: { analysisId: 
         <h2>Contents</h2>
         <ol className={styles.tocList}>{contents.map(item => <li className={item.level === 0 ? styles.tocDocument : item.level === 1 ? styles.tocGroup : styles.tocSection} key={item.id}><a href={`#${item.id}`}>{item.label}</a></li>)}</ol>
       </nav>
-      <section className={styles.chapterGroup} id={PHASE_C_ADD.dataArchitecture.id} aria-labelledby="data-architecture-title">
+      {contents.some(item => item.id === PHASE_C_ADD.dataArchitecture.id) ? <section className={styles.chapterGroup} id={PHASE_C_ADD.dataArchitecture.id} aria-labelledby="data-architecture-title">
         <h2 id="data-architecture-title">{PHASE_C_ADD.dataArchitecture.title}</h2>
         {included.has(PHASE_C_ADD.sections.dataBaseline.id) ? <section className={`${styles.baseline} ${styles.templateSection}`} id={PHASE_C_ADD.sections.dataBaseline.id} aria-labelledby="data-baseline-title">
           <h3 id="data-baseline-title">{PHASE_C_ADD.sections.dataBaseline.title}</h3><p>{activeModel.narratives.dataBaseline}</p>
@@ -715,7 +741,7 @@ export function AddWorkspace({ analysisId, accountKey, context }: { analysisId: 
         {included.has(PHASE_C_ADD.sections.businessDataModel.id) ? <DataCatalog model={activeModel} /> : null}
         {included.has(PHASE_C_ADD.sections.logicalSchema.id) ? <section className={styles.sectionCard} id={PHASE_C_ADD.sections.logicalSchema.id}>
           <h3>{PHASE_C_ADD.sections.logicalSchema.title}</h3>
-          <p>Atribut dan relasi yang dideklarasikan dalam Prisma. Multiplicity dibaca dari entitas yang mendeklarasikan field.</p>
+          <p>Atribut dan relasi yang dideklarasikan langsung pada schema atau model backend. Multiplicity dibaca dari entitas yang mendeklarasikan field.</p>
           <OverflowX className={styles.tableScroll} label="Logical Data Model">
             <table><thead><tr><th>Entity</th><th>Field</th><th>Kind</th><th>Type / target</th><th>Multiplicity</th><th>Evidence</th></tr></thead>
               <tbody>{logicalSchemaRows(activeModel).map(row => <tr key={`${row.evidence.filePath}:${row.evidence.startByte}`}>
@@ -730,12 +756,12 @@ export function AddWorkspace({ analysisId, accountKey, context }: { analysisId: 
           <ViewDiagram model={activeModel} view="dataStructure" />
         </section> : null}
         {included.has(PHASE_C_ADD.sections.dataCrudMatrix.id) ? <CrudMatrix model={activeModel} /> : null}
-      </section>
-      <section className={styles.chapterGroup} id={PHASE_C_ADD.applicationArchitecture.id} aria-labelledby="application-architecture-title">
+      </section> : null}
+      {contents.some(item => item.id === PHASE_C_ADD.applicationArchitecture.id) ? <section className={styles.chapterGroup} id={PHASE_C_ADD.applicationArchitecture.id} aria-labelledby="application-architecture-title">
         <h2 id="application-architecture-title">{PHASE_C_ADD.applicationArchitecture.title}</h2>
         {included.has(PHASE_C_ADD.sections.applicationDesign.id) ? <section className={`${styles.baseline} ${styles.templateSection}`} id={PHASE_C_ADD.sections.applicationDesign.id} aria-labelledby="application-design-title">
-          <div className={styles.baselineHeading}><div><h3 id="application-design-title">{PHASE_C_ADD.sections.applicationDesign.title}</h3><p>{activeModel.narratives.applicationBaseline}</p></div><span className={styles.archimateTag}>ArchiMate Application Cooperation</span></div>
-          <ViewDiagram model={activeModel} view="applicationCooperation" />
+          <div className={styles.baselineHeading}><div><h3 id="application-design-title">{PHASE_C_ADD.sections.applicationDesign.title}</h3><p>{activeModel.narratives.applicationBaseline}</p></div>{hasApplicationDiagram ? <span className={styles.archimateTag}>ArchiMate Application Cooperation</span> : null}</div>
+          {hasApplicationDiagram ? <ViewDiagram model={activeModel} view="applicationCooperation" /> : null}
         </section> : null}
         {included.has(PHASE_C_ADD.sections.applicationCatalog.id) ? <ApplicationCatalog model={activeModel} /> : null}
         {included.has(PHASE_C_ADD.sections.logicalApplicationComponents.id) ? <FunctionalCatalog model={activeModel} /> : null}
@@ -744,7 +770,7 @@ export function AddWorkspace({ analysisId, accountKey, context }: { analysisId: 
           <h3 id="application-interactions-title">{PHASE_C_ADD.sections.applicationInteractions.title}</h3>
           {activeModel.matrices.applicationInteractions.length ? <OverflowX className={styles.tableScroll} label="Application interactions; geser untuk melihat kolom lain"><table className={styles.interactionTable}><TableColumns widths={[22, 22, 26, 30]} /><thead><tr><th>Source application</th><th>Target application</th><th>Mechanism</th><th>Evidence</th></tr></thead><tbody>{activeModel.matrices.applicationInteractions.map((row, index) => <tr key={`${row.sourceApplicationId}:${row.targetApplicationId}:${index}`}><td>{activeModel.elements.find(item => item.id === row.sourceApplicationId)?.name ?? row.sourceApplicationId}</td><td>{activeModel.elements.find(item => item.id === row.targetApplicationId)?.name ?? row.targetApplicationId}</td><td>{row.mechanism}</td><td><EvidenceList model={activeModel} spans={row.evidence} /></td></tr>)}</tbody></table></OverflowX> : <p className={styles.muted}>No interaction between separately identified applications or communication mechanism was confirmed in this repository snapshot. Internal calls remain in the Application Cooperation view.</p>}
         </section> : null}
-      </section>
+      </section> : null}
       <PrintRelationshipRegister model={activeModel} />
       <section className={`${styles.sectionCard} ${styles.sourceNotes}`} id="source-notes" aria-labelledby="source-notes-title">
         <h2 id="source-notes-title">Source and analysis notes</h2>

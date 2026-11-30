@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { canonicalizeCcm, createEdgeId, createNodeId, type CcmEdge, type CcmFile, type CcmLimitation, type CcmNode, type CcmSnapshot, type CcmV1, type EvidenceSpan, type JsonValue } from "@sage/contracts";
 
-const VERSION = "sage-python-static-0.1.2";
+const VERSION = "sage-python-static-0.1.3";
 const sha256 = (value: Uint8Array | string) => createHash("sha256").update(value).digest("hex");
 function lineIndent(line: string): number { return line.match(/^[ \t]*/u)?.[0].replaceAll("\t", "    ").length ?? 0; }
 function lineOffsets(text: string): number[] {
@@ -301,6 +301,20 @@ export function analyzePythonSources(input: { snapshot: CcmSnapshot; sources: Re
     const name = pythonModule(path); pathByModule.set(name, path);
     if (path.endsWith("/__init__.py")) pathByModule.set(name.replace(/\.__init__$/u, ""), path);
   }
+  const localModulePath = (importer: string, requested: string, module: string): string | undefined => {
+    const direct = pathByModule.get(module);
+    if (direct || requested.startsWith(".")) return direct;
+    const packageName = requested.split(".")[0];
+    const segments = importer.split("/").slice(0, -1);
+    const candidates = new Set<string>();
+    for (const [index, segment] of segments.entries()) {
+      if (segment !== packageName) continue;
+      const qualifiedName = [...segments.slice(0, index), requested].join(".");
+      const candidate = pathByModule.get(qualifiedName);
+      if (candidate) candidates.add(candidate);
+    }
+    return candidates.size === 1 ? candidates.values().next().value : undefined;
+  };
   const hasChangedModelBinding = (path: string, name: string, model: CcmNode | undefined): boolean => {
     const declarationLine = model?.location?.startLine ?? 0;
     return declarationLine > 0 && (
@@ -322,36 +336,36 @@ export function analyzePythonSources(input: { snapshot: CcmSnapshot; sources: Re
       const requestedModule = (importMatch[1] ?? importMatch[3])!;
       const importedModule = importModulePath(path, requestedModule) || requestedModule;
       const span = evidence(path, hash, text, offsets, index + 1, index + 1, "reference");
-      const localPath = pathByModule.get(importedModule) ?? pathByModule.get(importedModule.replaceAll(".", "/"));
+      const localPath = localModulePath(path, requestedModule, importedModule);
       const importSymbols = fromImportSymbols(importMatch[2]);
-      const symbolName = importSymbols[0]?.symbol;
-      const symbolCandidates = localPath && symbolName ? declarations.get(localPath)?.filter(node => node.kind === "Class" && node.name === symbolName) ?? [] : [];
-      const symbolCandidate = symbolCandidates.length === 1 ? symbolCandidates[0] : undefined;
-      const target = localPath ? (symbolName ? symbolCandidate && !hasChangedModelBinding(localPath, symbolName, symbolCandidate) ? symbolCandidate : null : moduleNodes.get(localPath) ?? null) : null;
-      for (const imported of importSymbols) {
+      const targets = importSymbols.map(imported => {
         const candidates = localPath ? declarations.get(localPath)?.filter(node => node.kind === "Class" && node.name === imported.symbol) ?? [] : [];
-        const bound = candidates.length === 1 ? candidates[0] : null;
-        const changedAfterDeclaration = bound ? hasChangedModelBinding(localPath!, imported.symbol, bound) : false;
+        const bound = candidates.length === 1 && !hasChangedModelBinding(localPath!, imported.symbol, candidates[0]) ? candidates[0]! : null;
         const bindings = importedBindings.get(imported.alias) ?? [];
-        bindings.push({ node: bound && !changedAfterDeclaration ? bound : null, line: index + 1 });
+        bindings.push({ node: bound, line: index + 1 });
         importedBindings.set(imported.alias, bindings);
-      }
+        return { symbolName: imported.symbol, binding: imported.alias, target: bound };
+      });
       if (importMatch[3]) {
         const boundName = importMatch[4] ?? importMatch[3].split(".")[0]!;
         const bindings = importedBindings.get(boundName) ?? [];
         bindings.push({ node: null, line: index + 1 });
         importedBindings.set(boundName, bindings);
       }
-      const unresolved: CcmNode | null = target ? null : {
-        id: createNodeId({ snapshotSha: hashSnapshot, language: "python", filePath: null, kind: "UnresolvedReference", qualifiedName: `${path}#import:${importedModule}:${index + 1}`, startByte: null, endByte: null }),
-        kind: "UnresolvedReference", name: symbolName ?? importedModule, qualifiedName: `${path}#import:${importedModule}:${index + 1}`, language: "python", filePath: null, location: null, parentId: null, origin: "unresolved", signature: null, attributes: { importModule: importedModule },
-      };
-      if (unresolved) nodes.push(unresolved);
-      const targetNode = target ?? unresolved!;
-      const resolution: CcmEdge["resolution"] = target ? "Exact" : "Unresolved";
-      const unresolvedReason = target ? null : localPath && symbolName ? "AMBIGUOUS_SYMBOL" : "EXTERNAL_DEPENDENCY";
-      const edge: CcmEdge = { id: createEdgeId({ snapshotSha: hashSnapshot, sourceId: moduleNode.id, targetId: targetNode.id, kind: "IMPORTS", resolution, evidence: [span], unresolvedReason }), sourceId: moduleNode.id, targetId: targetNode.id, kind: "IMPORTS", resolution, evidence: [span], unresolvedReason };
-      edges.push(edge);
+      const seenTargets = new Set<string>();
+      for (const { symbolName, binding, target } of targets.length ? targets : [{ symbolName: null, binding: null, target: localPath ? moduleNodes.get(localPath) ?? null : null }]) {
+        const qualifiedName = `${path}#import:${importedModule}:${index + 1}${binding ? `:${binding}` : ""}`;
+        const targetNode: CcmNode = target ?? {
+          id: createNodeId({ snapshotSha: hashSnapshot, language: "python", filePath: null, kind: "UnresolvedReference", qualifiedName, startByte: null, endByte: null }),
+          kind: "UnresolvedReference", name: symbolName ?? importedModule, qualifiedName, language: "python", filePath: null, location: null, parentId: null, origin: "unresolved", signature: null, attributes: { importModule: importedModule },
+        };
+        if (seenTargets.has(targetNode.id)) continue;
+        seenTargets.add(targetNode.id);
+        if (!target) nodes.push(targetNode);
+        const resolution: CcmEdge["resolution"] = target ? "Exact" : "Unresolved";
+        const unresolvedReason = target ? null : localPath && symbolName ? "AMBIGUOUS_SYMBOL" : "EXTERNAL_DEPENDENCY";
+        edges.push({ id: createEdgeId({ snapshotSha: hashSnapshot, sourceId: moduleNode.id, targetId: targetNode.id, kind: "IMPORTS", resolution, evidence: [span], unresolvedReason }), sourceId: moduleNode.id, targetId: targetNode.id, kind: "IMPORTS", resolution, evidence: [span], unresolvedReason });
+      }
     }
   }
 

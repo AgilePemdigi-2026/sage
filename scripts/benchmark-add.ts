@@ -8,6 +8,9 @@ import { canonicalizeCkg } from "@sage/contracts";
 import { buildAddBaseline, isAddBaselineModel } from "../packages/documents/src/baseline-add.ts";
 import { emptyAddReviewOverlay } from "../packages/documents/src/add-overlay.ts";
 import { createAddMarkdown } from "../packages/documents/src/baseline-markdown.ts";
+import { createAddLatex } from "../packages/documents/src/baseline-latex.ts";
+import { projectCoreBaselineView } from "../packages/documents/src/baseline-core-views.ts";
+import { includedAddSections, logicalSchemaRows } from "../packages/documents/src/phase-c-add.ts";
 import { buildSemanticModel, semanticModelHash } from "../packages/documents/src/semantic/build.ts";
 import { assertAddBenchmarkSourceQuality, summarizeAddBenchmarkSource, type AddBenchmarkSourceSummary } from "./add-benchmark-quality.ts";
 
@@ -114,7 +117,7 @@ try {
   if (!isAddBaselineModel(baseline)) throw new Error("Generated ADD does not satisfy the supported model profile.");
 
   const sourceMap = new Map(files.map(file => [file.relativePath, file.bytes]));
-  const evidence = [...baseline.elements.flatMap(item => item.evidence), ...baseline.relationships.flatMap(item => item.evidence),
+  const evidence = [...baseline.elements.flatMap(item => [...item.evidence, ...(item.dataFields ?? []).map(field => field.evidence)]), ...baseline.relationships.flatMap(item => item.evidence),
     ...baseline.matrices.applicationData.flatMap(item => item.evidence), ...baseline.matrices.applicationInteractions.flatMap(item => item.evidence)];
   for (const span of evidence) {
     const bytes = sourceMap.get(span.filePath);
@@ -134,10 +137,19 @@ try {
   const typeCounts = Object.fromEntries([...new Set(baseline.elements.map(item => item.type))].sort().map(type => [type, baseline.elements.filter(item => item.type === type).length]));
   const relationCounts = Object.fromEntries([...new Set(baseline.relationships.map(item => item.type))].sort().map(type => [type, baseline.relationships.filter(item => item.type === type).length]));
   const canonicalModelBytes = Buffer.byteLength(JSON.stringify(baseline), "utf8");
-  const markdownBytes = Buffer.byteLength(createAddMarkdown(baseline, emptyAddReviewOverlay(), span => {
+  const evidenceUrl: Parameters<typeof createAddMarkdown>[2] = (span, fileOnly) => {
     const path = span.filePath.split("/").map(encodeURIComponent).join("/");
-    return `https://github.com/${snapshot.repository}/blob/${snapshot.commit}/${path}#L${span.startLine}-L${span.endLine}`;
-  }), "utf8");
+    return `https://github.com/${snapshot.repository}/blob/${snapshot.commit}/${path}${fileOnly ? "" : `#L${span.startLine}-L${span.endLine}`}`;
+  };
+  const overlay = emptyAddReviewOverlay();
+  const markdown = createAddMarkdown(baseline, overlay, evidenceUrl, { modelHash: baselineHash });
+  const markdownBytes = Buffer.byteLength(markdown, "utf8");
+  if (process.env.SAGE_ADD_REPLAY_EXPORTS === "1") {
+    const latex = createAddLatex(baseline, overlay, evidenceUrl, { modelHash: baselineHash });
+    await writeFile(resolve(output, `${aliasArg}-add.md`), markdown, { flag: "wx", mode: 0o600 });
+    await writeFile(resolve(output, `${aliasArg}-add.tex`), latex, { flag: "wx", mode: 0o600 });
+  }
+  const confirmedCrud = baseline.matrices.applicationData.filter(row => [row.create, row.read, row.update, row.delete].includes("yes"));
   report = {
     status: "PASS",
     fixture: aliasArg,
@@ -148,14 +160,20 @@ try {
     semantic: { features: semantic.features.length, nodes: semantic.nodes.length, edges: semantic.edges.length, milliseconds: semanticMs, cpuMs: semanticCpu, hash: semanticHash },
     add: { schemaVersion: baseline.schemaVersion, archimateVersion: baseline.archimateVersion, elements: baseline.elements.length, elementTypeCounts: typeCounts,
       relationships: baseline.relationships.length, relationshipTypeCounts: relationCounts, dataEntities: baseline.catalogs.dataEntities.length,
-      interfaces: baseline.catalogs.interfaces.length, crudRows: baseline.matrices.applicationData.length, limitations: baseline.limitations.length,
+      sections: [...includedAddSections(baseline)], logicalFields: logicalSchemaRows(baseline).length,
+      dataViewRelationships: projectCoreBaselineView(baseline, "dataStructure").relationships.length,
+      applicationViewRelationships: projectCoreBaselineView(baseline, "applicationCooperation").relationships.length,
+      portfolioEntries: baseline.catalogs.applicationPortfolio.length, applicationInteractions: baseline.matrices.applicationInteractions.length,
+      interfaces: baseline.catalogs.interfaces.length, crudRows: confirmedCrud.length,
+      crudOperations: Object.fromEntries((["create", "read", "update", "delete"] as const).map(operation => [operation, confirmedCrud.filter(row => row[operation] === "yes").length])),
+      limitations: baseline.limitations.length,
       milliseconds: baselineMs, cpuMs: baselineCpu, canonicalHash: baselineHash, evidenceSpans: evidence.length, artifactBytes: { canonicalModel: canonicalModelBytes, markdown: markdownBytes, pdf: null } },
     elapsedMs: performance.now() - started,
     processCpuMs: cpuMs(process.cpuUsage(processCpuStarted)),
     processPeakRssBytes: process.resourceUsage().maxRSS * 1024,
     containerPeakChargedBytes: await readContainerPeakChargedBytes(),
     containerCgroupLimits: await readContainerCgroupLimits(),
-    scope: "Pinned source, deterministic static analysis, ADD profile validation, evidence byte/hash checks, and in-memory Markdown size; PDF size is not measured because the new ADD PDF renderer is not yet integrated. No source or relationship contents are written to this report.",
+    scope: "Pinned source, deterministic static analysis, ADD profile validation, evidence byte/hash checks, and in-memory Markdown size. PDF compilation is outside this replay. No source or relationship contents are written to the JSON report.",
   };
 } catch (cause) {
   report = {

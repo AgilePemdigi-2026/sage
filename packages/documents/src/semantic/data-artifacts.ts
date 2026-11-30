@@ -1,6 +1,6 @@
 import type { EvidenceSpan } from "@sage/contracts";
-import { emptyFragment, evidenceSpan, humanLabel, semanticEdgeId, semanticNode } from "./builder.ts";
-import type { SemanticEdge, SemanticFragment, SemanticInput } from "./model.ts";
+import { compactEvidence, emptyFragment, evidenceSpan, humanLabel, semanticEdgeId, semanticNode } from "./builder.ts";
+import type { SemanticEdge, SemanticFragment, SemanticInput, SemanticNode } from "./model.ts";
 
 const MAX_CONTRACT_BYTES = 1_048_576;
 const EXCLUDED = /(^|\/)(?:vendor|node_modules|dist|build|coverage|generated|fixtures?|mocks?|tests?|__tests__|specs?)(\/|$)/iu;
@@ -168,10 +168,49 @@ function maskSqlCommentsAndStrings(input: string): string {
   }
   return output.join("");
 }
-function parseSql(fragment: SemanticFragment, source: Source): void {
+type SqlTable = { node: SemanticNode; source: Source; bodyStart: number; end: number };
+type SqlDocument = { source: Source; text: string; tables: SqlTable[] };
+const sqlIdentifier = '(?:"(?:[^"]|"")+"|`(?:[^`]|``)+`|\\[[^\\]]+\\]|[A-Za-z_][\\w$]*)';
+const sqlType = /^(?:double\s+precision|character\s+varying|timestamp(?:\s+with(?:out)?\s+time\s+zone)?|time(?:\s+with(?:out)?\s+time\s+zone)?|timestamptz|(?:big|small)?serial|(?:big|small)?int(?:eger)?|(?:var)?char|text|uuid|bool(?:ean)?|date|jsonb?|decimal|numeric|real|float|bytea|blob|boolean|datetime)\b/iu;
+
+function sqlIdentifierValue(raw: string): string {
+  return /^["`\[]/u.test(raw) ? raw.slice(1, -1).replaceAll('""', '"').replaceAll("``", "`") : raw.toLowerCase();
+}
+
+function sqlParts(text: string, start: number, end: number, separator = ","): Array<{ start: number; end: number }> {
+  const parts: Array<{ start: number; end: number }> = [];
+  let depth = 0, partStart = start, quote = "";
+  for (let i = start; i < end; i++) {
+    const character = text[i]!;
+    if (quote) {
+      if (character === quote && text[i + 1] === quote) { i++; continue; }
+      if (character === quote) quote = "";
+    } else if (character === '"' || character === "`" || character === "[") quote = character === "[" ? "]" : character;
+    else if (character === "(") depth++;
+    else if (character === ")") depth--;
+    else if (character === separator && depth === 0) { parts.push({ start: partStart, end: i }); partStart = i + 1; }
+  }
+  if (partStart < end) parts.push({ start: partStart, end });
+  return parts;
+}
+
+function sqlColumn(source: Source, text: string, start: number, end: number): NonNullable<SemanticNode["dataFields"]>[number] | null {
+  const definition = text.slice(start, end).trim();
+  const property = definition.match(new RegExp(`^(${sqlIdentifier})\\s+`, "u"));
+  if (!property) return null;
+  const remaining = definition.slice(property[0].length);
+  const type = remaining.match(sqlType)?.[0];
+  if (!type) return null;
+  const nonNull = /\b(?:NOT\s+NULL|PRIMARY\s+KEY)\b/iu.test(remaining) || /serial$/iu.test(type);
+  const first = start + text.slice(start, end).indexOf(definition);
+  return { name: sqlIdentifierValue(property[1]!), type: type.toUpperCase().replace(/\s+/gu, " "), multiplicity: nonNull ? "1" : "0..1",
+    evidence: span(source, first, first + definition.length, "declaration") };
+}
+
+function parseSql(fragment: SemanticFragment, source: Source): SqlDocument {
   const text = maskSqlCommentsAndStrings(source.text);
   const tablePattern = /\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:"((?:[^"]|"")+)"|`((?:[^`]|``)+)`|\[([^\]]+)\]|([A-Za-z_][\w$]*))\s*\.\s*)?(?:"((?:[^"]|"")+)"|`((?:[^`]|``)+)`|\[([^\]]+)\]|([A-Za-z_][\w$]*))\s*\(/giu;
-  const tables: Array<{ schema: string | null; name: string; id: string; start: number; bodyStart: number; end: number }> = [];
+  const tables: SqlTable[] = [];
   for (const match of text.matchAll(tablePattern)) {
     const rawSchema = match[1] ?? match[2] ?? match[3] ?? match[4] ?? null;
     const rawName = match[5] ?? match[6] ?? match[7] ?? match[8]!;
@@ -179,8 +218,16 @@ function parseSql(fragment: SemanticFragment, source: Source): void {
     const name = rawName.replaceAll('""', '"').replaceAll("``", "`");
     const schemaQuoted = match[1] !== undefined || match[2] !== undefined || match[3] !== undefined;
     const nameQuoted = match[5] !== undefined || match[6] !== undefined || match[7] !== undefined;
-    const start = match.index!; const bodyStart = start + match[0].length; let depth = 1; let end = bodyStart;
-    while (end < text.length && depth > 0) { if (text[end] === "(") depth++; else if (text[end] === ")") depth--; end++; }
+    const start = match.index!; const bodyStart = start + match[0].length; let depth = 1; let end = bodyStart; let quote = "";
+    while (end < text.length && depth > 0) {
+      const character = text[end++]!;
+      if (quote) {
+        if (character === quote && text[end] === quote) end++;
+        else if (character === quote) quote = "";
+      } else if (character === '"' || character === "`" || character === "[") quote = character === "[" ? "]" : character;
+      else if (character === "(") depth++;
+      else if (character === ")") depth--;
+    }
     if (depth !== 0) continue;
     const rawNameStart = match[0].lastIndexOf(rawName);
     const originalStart = start + rawNameStart;
@@ -188,22 +235,86 @@ function parseSql(fragment: SemanticFragment, source: Source): void {
       schema: schema === null ? null : schemaQuoted ? schema : schema.toLocaleLowerCase("en-US"),
       name: nameQuoted ? name : name.toLocaleLowerCase("en-US"), schemaQuoted, nameQuoted,
     };
-    const id = addData(fragment, source, originalStart, originalStart + name.length, name, `sql-table:${schema ?? ""}.${name}`,
+    addData(fragment, source, originalStart, originalStart + name.length, name, `sql-table:${schema ?? ""}.${name}`,
       "Relational table declared by CREATE TABLE DDL.", identity);
-    tables.push({ schema, name, id, start, bodyStart, end });
+    const node = fragment.nodes.at(-1)!;
+    const definitions = sqlParts(text, bodyStart, end - 1);
+    const primaryKeyColumns = new Set(definitions.flatMap(range => {
+      const constraint = text.slice(range.start, range.end).trim().match(new RegExp(`^(?:CONSTRAINT\\s+${sqlIdentifier}\\s+)?PRIMARY\\s+KEY\\s*\\(([^()]*)\\)`, "iu"));
+      return constraint ? [...constraint[1]!.matchAll(new RegExp(sqlIdentifier, "gu"))].map(part => sqlIdentifierValue(part[0])) : [];
+    }));
+    const fields = definitions.flatMap(range => {
+      const field = sqlColumn(source, text, range.start, range.end);
+      return field ? [{ ...field, multiplicity: primaryKeyColumns.has(field.name) ? "1" as const : field.multiplicity }] : [];
+    });
+    if (fields.length) node.dataFields = fields.slice(0, 100);
+    tables.push({ node, source, bodyStart, end });
   }
-  for (const table of tables) {
-    const body = text.slice(table.bodyStart, table.end);
-    for (const reference of body.matchAll(/\bREFERENCES\s+(?:["'`\[]?([A-Za-z_][\w$]*)["'`\]]?\s*\.\s*)?["'`\[]?([A-Za-z_][\w$]*)["'`\]]?/giu)) {
-      const referencedSchema = reference[1] ?? null;
-      const referencedName = reference[2]!;
-      const candidates = tables.filter(candidate => candidate.name.toLowerCase() === referencedName.toLowerCase() &&
-        (referencedSchema === null || candidate.schema?.toLowerCase() === referencedSchema.toLowerCase()));
-      // An unqualified duplicate table name is ambiguous; do not assert a proven FK target.
-      if (candidates.length !== 1) continue;
-      const target = candidates[0]!;
-      const start = table.bodyStart + reference.index!; const evidenceStart = source.text.indexOf(referencedName, start);
-      if (evidenceStart >= 0) addDataRelation(fragment, source, evidenceStart, evidenceStart + referencedName.length, table.id, target.id, `sql-fk:${table.schema ?? ""}.${table.name}:${target.schema ?? ""}.${target.name}:${evidenceStart}`);
+  return { source, text, tables };
+}
+
+function enrichSqlSchema(fragment: SemanticFragment, documents: SqlDocument[]): void {
+  const directory = (path: string) => path.slice(0, path.lastIndexOf("/") + 1);
+  const schemas = new Map<string, SqlTable[]>();
+  for (const document of documents) {
+    const root = directory(document.source.path);
+    schemas.set(root, [...(schemas.get(root) ?? []), ...document.tables]);
+  }
+  const tableName = `(?:(${sqlIdentifier})\\s*\\.\\s*)?(${sqlIdentifier})`;
+  const references = new RegExp(`\\bREFERENCES\\s+${tableName}(?=\\s*\\()`, "giu");
+  const alter = new RegExp(`^\\s*ALTER\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?${tableName}\\s+`, "iu");
+  const columnName = new RegExp(`^(${sqlIdentifier})(?=\\s|$)`, "u");
+  for (const { source, text, tables } of documents) {
+    const candidates = schemas.get(directory(source.path)) ?? [];
+    if (!candidates.length) continue;
+    const target = (schema: string | undefined, name: string) => {
+      const matches = candidates.filter(item => {
+        const identity = item.node.dataIdentity!;
+        return identity.name === sqlIdentifierValue(name) && (schema === undefined || identity.schema === sqlIdentifierValue(schema));
+      });
+      return matches.length === 1 ? matches[0] : null;
+    };
+    const addReferences = (table: SqlTable, start: number, end: number) => {
+      for (const reference of text.slice(start, end).matchAll(references)) {
+        const referenced = target(reference[1], reference[2]!);
+        if (!referenced) continue;
+        const offset = start + reference.index + reference[0].length - reference[2]!.length;
+        addDataRelation(fragment, source, offset, offset + reference[2]!.length, table.node.id, referenced.node.id, `sql-fk:${table.node.id}:${referenced.node.id}:${offset}`);
+      }
+    };
+    for (const table of tables) addReferences(table, table.bodyStart, table.end);
+    for (const statement of sqlParts(text, 0, text.length, ";")) {
+      const header = text.slice(statement.start, statement.end).match(alter);
+      if (!header) continue;
+      const table = target(header[1], header[2]!);
+      if (!table || table.source.path.localeCompare(source.path) > 0) continue;
+      const fields = new Map((table.node.dataFields ?? []).map(field => [field.name, field]));
+      for (const change of sqlParts(text, statement.start + header[0].length, statement.end)) {
+        const raw = text.slice(change.start, change.end);
+        const action = raw.match(/^\s*(ADD|DROP|ALTER)\s+(?:COLUMN\s+)?/iu);
+        if (!action) continue;
+        const fieldText = raw.slice(action[0].length);
+        const operation = action[1]!.toUpperCase();
+        if (operation === "ADD") {
+          if (/^(?:CONSTRAINT|FOREIGN|PRIMARY|UNIQUE|CHECK)\b/iu.test(fieldText)) { addReferences(table, change.start, change.end); continue; }
+          const optional = fieldText.match(/^IF\s+NOT\s+EXISTS\s+/iu)?.[0] ?? "";
+          const field = sqlColumn(source, text, change.start + action[0].length + optional.length, change.end);
+          if (field && !fields.has(field.name)) fields.set(field.name, field);
+          addReferences(table, change.start, change.end);
+          continue;
+        }
+        const exists = operation === "DROP" ? fieldText.match(/^IF\s+EXISTS\s+/iu)?.[0] ?? "" : "";
+        const name = fieldText.slice(exists.length).match(columnName)?.[1];
+        if (!name || /^(?:CONSTRAINT|PRIMARY|FOREIGN)$/iu.test(name)) continue;
+        const field = fields.get(sqlIdentifierValue(name));
+        if (!field) continue;
+        if (operation === "DROP") fields.delete(field.name);
+        else {
+          const modifier = fieldText.slice(name.length).trim().match(/^(SET|DROP)\s+NOT\s+NULL$/iu)?.[1]?.toUpperCase();
+          if (modifier) fields.set(field.name, { ...field, multiplicity: modifier === "SET" ? "1" : "0..1", evidence: span(source, change.start, change.end, "declaration") });
+        }
+      }
+      table.node.dataFields = [...fields.values()].slice(0, 100);
     }
   }
 }
@@ -244,7 +355,7 @@ function prismaSchemaRoot(path: string): string {
   return segments.slice(0, -1).join("/");
 }
 
-function prismaModels(fragment: SemanticFragment, sources: Source[]): void {
+function prismaModels(fragment: SemanticFragment, sources: Source[]): Map<string, SemanticNode | null> {
   const models: PrismaModelBlock[] = [];
   for (const source of sources.filter(item => /\.prisma$/iu.test(item.path))) {
     const masked = maskPrismaComments(source.text);
@@ -269,11 +380,19 @@ function prismaModels(fragment: SemanticFragment, sources: Source[]): void {
   const identifiers = new Map<PrismaModelBlock, string>();
   const nodes = new Map<PrismaModelBlock, (typeof fragment.nodes)[number]>();
   const bySchemaAndName = new Map<string, PrismaModelBlock[]>();
+  const byTable = new Map<string, SemanticNode | null>();
   for (const model of models) {
     const id = addData(fragment, model.source, model.nameStart, model.nameStart + model.name.length, model.name,
       `prisma-model:${model.name}`, "Data model explicitly declared by a Prisma model block.");
     identifiers.set(model, id);
-    nodes.set(model, fragment.nodes.at(-1)!);
+    const node = fragment.nodes.at(-1)!;
+    nodes.set(model, node);
+    const body = model.masked.slice(model.bodyStart, model.bodyEnd);
+    const mapped = body.match(/^[ \t]*@@map\([ \t]*"([A-Za-z_]\w*)"[ \t]*\)[ \t]*$/mu)?.[1];
+    if (!/@@schema\(/u.test(body) && (mapped || !/@@map\(/u.test(body))) {
+      const tableKey = `${prismaSchemaRoot(model.source.path)}\0${mapped ?? model.name}`;
+      byTable.set(tableKey, byTable.has(tableKey) ? null : node);
+    }
     const key = `${prismaSchemaRoot(model.source.path)}\0${model.name}`;
     const matches = bySchemaAndName.get(key) ?? [];
     matches.push(model);
@@ -338,13 +457,15 @@ function prismaModels(fragment: SemanticFragment, sources: Source[]): void {
       reason: "Prisma model fields explicitly declare a relation between the two data models. This is a source contract, not evidence of application runtime traffic.", evidence });
   }
   if (models.length > 0) fragment.frameworks.push("Prisma schema");
+  return byTable;
 }
 
 /** Extract explicit logical data structures and interface contracts; physical deployment and runtime traffic remain outside this projection. */
 export function extractDataArtifacts(input: SemanticInput): SemanticFragment {
   const fragment = emptyFragment();
   const sources = readSources(input);
-  prismaModels(fragment, sources);
+  const prismaTables = prismaModels(fragment, sources);
+  const sqlDocuments: SqlDocument[] = [];
   for (const source of sources) {
     if (!source.text.trim() || source.bytes.includes(0)) continue;
     if (/\.prisma$/iu.test(source.path)) {
@@ -354,7 +475,7 @@ export function extractDataArtifacts(input: SemanticInput): SemanticFragment {
     const priorNodes = fragment.nodes.length; const priorEdges = fragment.edges.length;
     const isOpenApiYaml = /\.ya?ml$/iu.test(source.path) && /^\s*(?:openapi|swagger)\s*:/mu.test(source.text);
     const isSchemaJson = /\.json$/iu.test(source.path) && /(?:openapi|swagger|schema|\.schema\.)/iu.test(source.path);
-    if (/\.sql$/iu.test(source.path)) parseSql(fragment, source);
+    if (/\.sql$/iu.test(source.path)) sqlDocuments.push(parseSql(fragment, source));
     else if (isOpenApiYaml) parseOpenApiYaml(fragment, source);
     else if (isSchemaJson) {
       try { const value: unknown = JSON.parse(source.text); if (value && typeof value === "object" && !Array.isArray(value)) decodeOpenApiJson(fragment, source, value as Record<string, unknown>); }
@@ -364,6 +485,32 @@ export function extractDataArtifacts(input: SemanticInput): SemanticFragment {
     if (/\.sql$/iu.test(source.path) || isOpenApiYaml || isSchemaJson) {
       fragment.limitations.push({ filePath: source.path, reason: "Structured contract file did not match supported static SQL/OpenAPI/JSON Schema patterns; no architecture facts were inferred from its filename alone." });
     }
+  }
+  enrichSqlSchema(fragment, sqlDocuments);
+  const aliases = new Map<string, string>();
+  const matched = new Map<SemanticNode, SemanticNode[]>();
+  for (const sql of fragment.nodes) {
+    if (!sql.dataIdentity || sql.dataIdentity.schema !== null) continue;
+    const path = sql.evidence[0]?.filePath.match(/^(.*(?:^|\/)prisma)\/migrations\/[^/]+\/migration\.sql$/u)?.[1];
+    if (!path) continue;
+    const model = prismaTables.get(`${path}\0${sql.dataIdentity.name}`);
+    if (!model) continue;
+    const declarations = matched.get(model) ?? [];
+    declarations.push(sql);
+    matched.set(model, declarations);
+  }
+  for (const [model, declarations] of matched) {
+    if (declarations.length !== 1) continue;
+    const sql = declarations[0]!;
+    aliases.set(sql.id, model.id);
+    model.dataIdentity = sql.dataIdentity;
+    // Keep the Prisma declaration first for the client/delegate resolver.
+    model.evidence = [...model.evidence, ...compactEvidence(sql.evidence)];
+  }
+  if (aliases.size) {
+    fragment.nodes = fragment.nodes.filter(node => !aliases.has(node.id));
+    fragment.edges = fragment.edges.map(edge => ({ ...edge, source: aliases.get(edge.source) ?? edge.source, target: aliases.get(edge.target) ?? edge.target }))
+      .filter(edge => edge.source !== edge.target);
   }
   fragment.nodes = [...new Map(fragment.nodes.map(node => [node.id, node])).values()];
   fragment.edges = [...new Map(fragment.edges.map(edge => [edge.id, edge])).values()];

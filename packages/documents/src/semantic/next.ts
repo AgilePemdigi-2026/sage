@@ -12,6 +12,7 @@ type StaticNavigation = { path: string; node: ts.Node; confidence: "proven" | "i
 type EndpointExport = { method: string; handler: ts.FunctionLikeDeclaration | null; declaration: ts.Node; confidence: "proven" | "indicated"; handlerLabel: string };
 type SemanticFlowScope = { entry: SourceEntry; handler: ts.FunctionLikeDeclaration; featureId: string; confidence: "proven" | "indicated" };
 type DelegateResolution = { entry: SourceEntry; handler: ts.FunctionLikeDeclaration } | { unresolved: true };
+type ResolvePrismaStore = (entry: SourceEntry, reference: ts.Node, receiver: string, delegate: string) => { store: SemanticNode; evidence: EvidenceSpan[] } | null;
 const semanticApiPrefix = /^\/(?:api\/)?/u;
 
 function scriptKind(path: string): ts.ScriptKind | null {
@@ -783,6 +784,117 @@ function localExportInitializer(entry: SourceEntry, exportedName: string): ts.Ex
   return null;
 }
 
+function prismaStoreResolver(input: SemanticInput, entries: Map<string, SourceEntry>, stores: readonly SemanticNode[]): ResolvePrismaStore {
+  const schemas = new Map<string, Map<string, SemanticNode | null>>();
+  const decoder = new TextDecoder();
+  const sourceText = (path: string) => input.sources[path] ? decoder.decode(input.sources[path]) : "";
+  for (const store of stores) {
+    const span = store.evidence.find(item => item.role === "declaration" && item.filePath.endsWith(".prisma"));
+    if (!span) continue;
+    const name = decoder.decode(input.sources[span.filePath]!.subarray(span.startByte, span.endByte));
+    const delegate = name[0]?.toLowerCase() + name.slice(1);
+    const byName = schemas.get(span.filePath) ?? new Map<string, SemanticNode | null>();
+    byName.set(delegate, byName.has(delegate) ? null : store);
+    schemas.set(span.filePath, byName);
+  }
+  if (!schemas.size) return () => null;
+
+  const configFiles = new Map<string, { base: string; paths: Record<string, unknown> }>();
+  const generatedClients = new Map<string, string[]>();
+  const customOutputSchemas = new Set<string>();
+  const readJson = (path: string): Record<string, unknown> => (ts.parseConfigFileTextToJson(path, sourceText(path)).config as Record<string, unknown> | undefined) ?? {};
+  for (const path of Object.keys(input.sources).filter(path => /(^|\/)tsconfig\.json$/u.test(path))) {
+    const options = readJson(path).compilerOptions as { paths?: Record<string, unknown>; baseUrl?: string } | undefined;
+    if (!options?.paths) continue;
+    const directory = path.slice(0, -"tsconfig.json".length);
+    const base = normalizeSourcePath(directory + (options.baseUrl ?? "."));
+    if (base !== null) configFiles.set(directory, { base, paths: options.paths });
+  }
+  const packageRoots = Object.keys(input.sources).filter(path => /(^|\/)package\.json$/u.test(path))
+    .map(path => path.slice(0, -"package.json".length)).sort((a, b) => b.length - a.length);
+  const rootFor = (path: string) => packageRoots.find(root => path.startsWith(root)) ?? "";
+  for (const path of schemas.keys()) {
+    for (const generator of sourceText(path).matchAll(/^generator\s+\w+\s*\{([^{}]*)^\}/gmu)) {
+      const provider = generator[1]?.match(/^\s*provider\s*=\s*"(prisma-client(?:-js)?)"\s*$/mu)?.[1];
+      const output = generator[1]?.match(/^\s*output\s*=\s*"([^"]+)"\s*$/mu)?.[1];
+      if (!provider || !output || !output.startsWith(".")) continue;
+      const directory = path.slice(0, path.lastIndexOf("/") + 1);
+      const destination = normalizeSourcePath(directory + output);
+      if (destination) {
+        const targets = generatedClients.get(destination) ?? [];
+        targets.push(path);
+        generatedClients.set(destination, targets);
+        customOutputSchemas.add(path);
+      }
+    }
+  }
+  const modulePath = (entry: SourceEntry, specifier: string): string | null => {
+    if (specifier.startsWith(".")) return normalizeSourcePath(entry.path.slice(0, entry.path.lastIndexOf("/") + 1) + specifier);
+    const closestConfig = [...configFiles].filter(([directory]) => entry.path.startsWith(directory)).sort(([a], [b]) => b.length - a.length)[0]?.[1];
+    if (!closestConfig) return null;
+    const mapped = new Set<string>();
+    for (const [pattern, destinations] of Object.entries(closestConfig.paths)) {
+      const [prefix, suffix, extra] = pattern.split("*");
+      if (extra !== undefined || !Array.isArray(destinations) || destinations.length !== 1 || typeof destinations[0] !== "string") continue;
+      if (suffix === undefined ? specifier !== prefix : !specifier.startsWith(prefix!) || !specifier.endsWith(suffix)) continue;
+      const target = suffix === undefined ? destinations[0] : destinations[0].replace("*", specifier.slice(prefix!.length, specifier.length - suffix.length));
+      const normalized = normalizeSourcePath(`${closestConfig.base}/${target}`);
+      if (normalized !== null) mapped.add(normalized);
+    }
+    return mapped.size === 1 ? mapped.values().next().value! : null;
+  };
+  const namedImport = (entry: SourceEntry, name: string) => {
+    for (const declaration of entry.file.statements) {
+      if (!ts.isImportDeclaration(declaration) || !ts.isStringLiteralLike(declaration.moduleSpecifier) || declaration.importClause?.isTypeOnly) continue;
+      const bindings = declaration.importClause?.namedBindings;
+      const binding = bindings && ts.isNamedImports(bindings) ? bindings.elements.find(item => !item.isTypeOnly && item.name.text === name) : null;
+      if (binding) return { declaration, specifier: declaration.moduleSpecifier.text, exported: binding.propertyName?.text ?? binding.name.text };
+    }
+    return null;
+  };
+  const resolved = new Map<string, { schema: string; evidence: EvidenceSpan[] } | null>();
+  return (entry, reference, receiver, delegate) => {
+    if (lexicalScopes(entry, reference).slice(1).some(scope => directlyDeclaredBindings(scope).has(receiver))) return null;
+    const key = `${entry.path}\0${receiver}`;
+    if (!resolved.has(key)) {
+      const imported = namedImport(entry, receiver);
+      const importerPath = imported ? modulePath(entry, imported.specifier) : null;
+      const targets = importerPath ? [...new Set([importerPath, ...[".ts", ".tsx", ".js", ".mts", "/index.ts"].map(extension => importerPath + extension)])].flatMap(path => entries.get(path) ?? []) : [];
+      const definitionEntry = imported ? targets.length === 1 ? targets[0] : null : entry;
+      const name = imported?.exported ?? receiver;
+      const declaration = definitionEntry ? directlyDeclaredVariables(definitionEntry.file).get(name) : undefined;
+      const binding = declaration?.length === 1 ? declaration[0] : null;
+      const value = binding?.initializer ? unwrap(binding.initializer) : null;
+      const exposed = !imported || (binding && ts.isVariableStatement(binding.parent.parent) && hasModifier(binding.parent.parent, ts.SyntaxKind.ExportKeyword));
+      // A const singleton can construct the client directly or use a cached global with a constructor fallback.
+      const fallback = value && ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+        ts.isPropertyAccessExpression(value.left) && value.left.name.text === name && ts.isIdentifier(value.left.expression) ? value : null;
+      const cachedGlobal = fallback && definitionEntry && ts.isPropertyAccessExpression(fallback.left) && ts.isIdentifier(fallback.left.expression)
+        ? directlyDeclaredVariables(definitionEntry.file).get(fallback.left.expression.text) : null;
+      const initializedGlobal = cachedGlobal?.length === 1 && cachedGlobal[0]?.initializer ? unwrap(cachedGlobal[0].initializer) : null;
+      const constructor = fallback && initializedGlobal && ts.isIdentifier(initializedGlobal) && initializedGlobal.text === "globalThis" ? unwrap(fallback.right) : value;
+      const clientImport = definitionEntry && constructor && ts.isNewExpression(constructor) && ts.isIdentifier(constructor.expression) ? namedImport(definitionEntry, constructor.expression.text) : null;
+      let schema: string[] = [];
+      if (definitionEntry && clientImport?.exported === "PrismaClient" && binding && exposed && (binding.parent.flags & ts.NodeFlags.Const)) {
+        if (clientImport.specifier === "@prisma/client") {
+          const root = rootFor(definitionEntry.path);
+          const pkg = readJson(`${root}package.json`) as { dependencies?: Record<string, unknown>; devDependencies?: Record<string, unknown> };
+          if (pkg.dependencies?.["@prisma/client"] || pkg.devDependencies?.["@prisma/client"]) schema = [...schemas.keys()].filter(path => rootFor(path) === root && !customOutputSchemas.has(path));
+        } else {
+          const target = modulePath(definitionEntry, clientImport.specifier)?.replace(/\.[cm]?[jt]s$/u, "").replace(/\/(?:client|index)$/u, "");
+          if (target) schema = generatedClients.get(target) ?? [];
+        }
+      }
+      resolved.set(key, schema.length === 1 && definitionEntry && binding && clientImport
+        ? { schema: schema[0]!, evidence: [...(imported ? [nodeRange(entry, imported.declaration, "declaration")] : []), nodeRange(definitionEntry, binding, "declaration"), nodeRange(definitionEntry, clientImport.declaration, "declaration")] }
+        : null);
+    }
+    const client = resolved.get(key);
+    const store = client ? schemas.get(client.schema)?.get(delegate) : null;
+    return client && store ? { store, evidence: client.evidence } : null;
+  };
+}
+
 function localExportFactory(entry: SourceEntry, exportedName: string): ts.FunctionLikeDeclaration | null {
   if (exportedName === "default") return null;
   for (const statement of entry.file.statements) {
@@ -1295,7 +1407,7 @@ function findPageRoute(routes: Map<string, SemanticNode>, path: string): Semanti
 }
 
 /** Deterministic Next.js app-router/API extractor. Only literal source links become proven flow edges. */
-export function extractNext(input: SemanticInput): SemanticFragment {
+export function extractNext(input: SemanticInput, dataStores: readonly SemanticNode[] = []): SemanticFragment {
   const fragment = emptyFragment();
   const entries: SourceEntry[] = [];
   for (const [path, bytes] of Object.entries(input.sources).sort(([a], [b]) => a.localeCompare(b))) {
@@ -1329,6 +1441,7 @@ export function extractNext(input: SemanticInput): SemanticFragment {
   const semanticFlows: SemanticFlowScope[] = [];
   const ccmNodes = input.ccm.nodes;
   const entriesByPath = new Map(entries.map(entry => [entry.path, entry]));
+  const resolvePrismaStore = prismaStoreResolver(input, entriesByPath, dataStores);
   for (const entry of entries) {
     const app = appRoot(entry.path);
     if (!app) continue;
@@ -1398,8 +1511,8 @@ export function extractNext(input: SemanticInput): SemanticFragment {
         const injectedCalls = injectedDependencyCalls(handler);
         if (injectedCalls.length) fragment.limitations.push({ filePath: handlerEntry.path, reason: `Handler memanggil dependency injeksi (${injectedCalls.join(", ")}); implementasi callback yang dipasok factory belum ditautkan ke alur ini.` });
         addGuards(fragment, input, handlerEntry, handler, apiStep.id, family.id, nodeIds, edgeIds, handlerConfidence);
-        addStores(fragment, input, handlerEntry, handler, component.id, family.id, nodeIds, edgeIds, handlerConfidence);
-        addExactCrossFileCallEffects(fragment, input, entriesByPath, handlerEntry, handler, component.id, family.id, nodeIds, edgeIds, handlerConfidence);
+        addStores(fragment, input, handlerEntry, handler, component.id, family.id, nodeIds, edgeIds, handlerConfidence, resolvePrismaStore);
+        addExactCrossFileCallEffects(fragment, input, entriesByPath, handlerEntry, handler, component.id, family.id, nodeIds, edgeIds, handlerConfidence, resolvePrismaStore);
         addResponseOutcome(fragment, handlerEntry, handler, apiStep.id, family.id, nodeIds, edgeIds, handlerConfidence);
       } else fragment.limitations.push({ filePath: entry.path, reason: `Endpoint ${exported.method} ${app.route} mendelegasikan handler ke ${exported.handlerLabel}; implementasi handler tidak tersedia pada deklarasi route.` });
     }
@@ -2057,9 +2170,14 @@ function transactionForReference(entry: SourceEntry, node: ts.Node, receiverName
   return callback && ts.isIdentifier(callback.parameter.name) && callback.parameter.name.text === receiverName ? callback : null;
 }
 
-function addStores(fragment: SemanticFragment, input: SemanticInput, entry: SourceEntry, handler: ts.FunctionLikeDeclaration, componentId: string, featureId: string, nodeIds: string[], edgeIds: string[], confidence: "proven" | "indicated"): void {
+const supportedPrismaMethods = new Set(["findUnique", "findUniqueOrThrow", "findFirst", "findFirstOrThrow", "findMany", "count", "aggregate", "groupBy", "create", "createMany", "createManyAndReturn", "update", "updateMany", "updateManyAndReturn", "delete", "deleteMany", "upsert"]);
+
+function addStores(fragment: SemanticFragment, input: SemanticInput, entry: SourceEntry, handler: ts.FunctionLikeDeclaration, componentId: string, featureId: string, nodeIds: string[], edgeIds: string[], confidence: "proven" | "indicated", resolvePrismaStore: ResolvePrismaStore): void {
   if (!handler.body) return;
   const transactions = transactionCallbacks(handler, confidence);
+  const directCalls = new Set(directReachableCallSites(handler));
+  const transactionCalls = new Map<ts.FunctionLikeDeclaration, Set<ts.CallExpression>>();
+  for (const [callback, transaction] of transactions) if (directCalls.has(transaction.call)) transactionCalls.set(callback, new Set(directReachableCallSites(callback)));
   visitHandlerFlow(handler.body, confidence, (node, currentConfidence) => {
     if (ts.isCallExpression(node)) {
       const expression = unwrap(node.expression);
@@ -2069,13 +2187,30 @@ function addStores(fragment: SemanticFragment, input: SemanticInput, entry: Sour
         let current: ts.Expression = expression.expression;
         while (ts.isPropertyAccessExpression(current)) { segments.unshift(current.name.text); current = current.expression; }
         if (ts.isIdentifier(current)) segments.unshift(current.text);
+        const transaction = segments.length === 2 ? transactionForReference(entry, node, segments[0]!, transactions) : null;
+        if (ts.isIdentifier(current) && segments.length === 2 && supportedPrismaMethods.has(method)) {
+          const transactionAccess = transaction && ts.isPropertyAccessExpression(transaction.call.expression) ? transaction.call.expression : null;
+          const receiver = transactionAccess ? unwrap(transactionAccess.expression) : current;
+          const mapping = ts.isIdentifier(receiver) ? resolvePrismaStore(entry, receiver, receiver.text, segments[1]!) : null;
+          const operation = method === "groupBy" ? "read" : dataOperationForCall(method);
+          if (mapping && operation) {
+            const span = nodeRange(entry, node, "reference");
+            const provenSource = directCalls.has(node) || (transaction && transactionCalls.get(transaction.handler)?.has(node));
+            const reason = "Backend operation uses a statically bound Prisma client and a delegate declared in its schema. Evidence identifies the operation in the function body; route reachability and successful execution are separate.";
+            const edge = makeEdge("data-access", componentId, mapping.store.id, operation, provenSource ? "proven" : "indicated", reason, span);
+            edge.dataOperation = operation;
+            edge.evidence = compactEvidence([span, ...mapping.evidence, ...mapping.store.evidence,
+              ...(transaction ? [nodeRange(entry, transaction.call.expression, "reference"), nodeRange(entry, transaction.parameter, "context")] : [])]);
+            fragment.edges.push(edge); edgeIds.push(edge.id); nodeIds.push(mapping.store.id);
+            addFeatureMembers(fragment, featureId, [mapping.store.id], [edge.id], [span]);
+            return;
+          }
+        }
         let table: string | null = null;
         let operation = method;
         let operationConfidence = currentConfidence;
         let operationReason = "ORM/query client call menyebut entity atau tabel secara literal.";
-        let transaction: TransactionCallback | null = null;
-        if (segments.length >= 2 && /^(find|create|update|delete|upsert|count|aggregate)/u.test(method)) transaction = transactionForReference(entry, node, segments[0]!, transactions);
-        if (transaction) {
+        if (transaction && /^(find|create|update|delete|upsert|count|aggregate)/u.test(method)) {
           table = segments[1]!;
           operationConfidence = "indicated";
           operationReason = `Operasi ${method} memakai parameter ${segments[0]} dari callback literal $transaction; hubungan transaksi terlihat, tetapi binding client/ORM tidak diverifikasi.`;
@@ -2109,7 +2244,7 @@ function addStores(fragment: SemanticFragment, input: SemanticInput, entry: Sour
           if (dataOperation) edge.dataOperation = dataOperation;
           if (transaction) {
             const callSpan = nodeRange(entry, transaction.call.expression, "reference");
-            const callbackSpan = nodeRange(entry, transaction.parameter, "declaration");
+            const callbackSpan = nodeRange(entry, transaction.parameter, "context");
             store.evidence = [...store.evidence, callSpan, callbackSpan].sort((a, b) => a.startByte - b.startByte);
             edge.evidence = [...edge.evidence, callSpan, callbackSpan].sort((a, b) => a.startByte - b.startByte);
           }
@@ -2282,7 +2417,7 @@ function astCallableForCcmNode(entry: SourceEntry, target: CcmNode): ts.Function
 }
 
 function addExactCrossFileCallEffects(fragment: SemanticFragment, input: SemanticInput, entriesByPath: ReadonlyMap<string, SourceEntry>,
-  entry: SourceEntry, handler: ts.FunctionLikeDeclaration, callerId: string, featureId: string, nodeIds: string[], edgeIds: string[], confidence: "proven" | "indicated"): void {
+  entry: SourceEntry, handler: ts.FunctionLikeDeclaration, callerId: string, featureId: string, nodeIds: string[], edgeIds: string[], confidence: "proven" | "indicated", resolvePrismaStore: ResolvePrismaStore): void {
   const sourceNode = exactCallableNodeForAst(input, entry, handler);
   if (!sourceNode) return;
   for (const call of directReachableCallSites(handler)) {
@@ -2331,7 +2466,7 @@ function addExactCrossFileCallEffects(fragment: SemanticFragment, input: Semanti
       fragment.limitations.push({ filePath: targetEntry.path, reason: "Cross-file helper contains a statically unreachable branch or statement tail; its store effects are not expanded." });
       continue;
     }
-    addStores(fragment, input, targetEntry, targetHandler, serviceId, featureId, nodeIds, edgeIds, confidence);
+    addStores(fragment, input, targetEntry, targetHandler, serviceId, featureId, nodeIds, edgeIds, confidence, resolvePrismaStore);
   }
 }
 

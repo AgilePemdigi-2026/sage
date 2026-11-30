@@ -53,7 +53,8 @@ export function includedAddSections(model: AddBaselineModel): Set<string> {
   if (model.matrices.applicationData.some(row => row.create === "yes" || row.read === "yes" || row.update === "yes" || row.delete === "yes")) {
     included.add(PHASE_C_ADD.sections.dataCrudMatrix.id);
   }
-  if (projectCoreBaselineView(model, "applicationCooperation").relationships.length) included.add(PHASE_C_ADD.sections.applicationDesign.id);
+  if (model.narratives.applicationBaseline.trim() && model.elements.some(item =>
+    item.type !== "DataObject" && item.evidence.length)) included.add(PHASE_C_ADD.sections.applicationDesign.id);
   if (sourceBackedApplicationPortfolio(model).length) included.add(PHASE_C_ADD.sections.applicationCatalog.id);
   if (model.elements.some(item => item.type === "ApplicationFunction" || item.type === "ApplicationService")) {
     included.add(PHASE_C_ADD.sections.logicalApplicationComponents.id);

@@ -320,10 +320,19 @@ function parseRouteStatements(tokens: Token[], start: number, end: number, scope
       else limitations.push({ filePath, reason: `Route ${method} memakai fluent modifier di luar group; endpoint belum ditautkan.` });
       continue;
     }
+    const resource = method === "resource" || method === "apiresource";
     const methods = routeMethods(method, parsed.args); const pathArg = method === "match" ? parsed.args[1] : parsed.args[0];
     const path = pathArg ? literalString(pathArg) : null;
-    const actionArg = parsed.args.find(arg => classAction(arg) !== null); const action = actionArg ? classAction(actionArg) : null;
-    if (!methods || !path || !action || !methods.length) {
+    const actionArg = parsed.args.find(arg => classAction(arg) !== null);
+    const classConstant = parsed.args[1];
+    const resourceType = resource && classConstant?.length === 3 && classConstant[0]?.kind === "identifier" &&
+      classConstant[1]?.value === "::" && classConstant[2]?.value.toLowerCase() === "class" ? classConstant[0] : undefined;
+    const action = resourceType ? {
+      controller: resourceType.value.split("\\").at(-1)!,
+      controllerRef: resourceType.value.replace(/^\\/u, ""),
+      action: "",
+    } : actionArg ? classAction(actionArg) : null;
+    if (!path || !action || (resource ? !resourceType || !/^[a-z0-9_-]+$/iu.test(path) || parsed.args.length !== 2 : !methods?.length)) {
       if (["get", "post", "put", "patch", "delete", "head", "options", "match", "any"].includes(method)) limitations.push({ filePath, reason: `Route ${method.toUpperCase()} dinamis atau callback tidak dapat ditautkan ke controller secara statis.` });
       else if (["resource", "apiresource", "controller", "redirect", "view", "fallback"].includes(method)) limitations.push({ filePath, reason: `Deklarasi Route::${method} belum diperluas menjadi endpoint; alurnya tidak ditampilkan sebagai fakta.` });
       else limitations.push({ filePath, reason: `Deklarasi Route::${method} belum didukung; alurnya tidak ditampilkan sebagai fakta.` });
@@ -332,6 +341,9 @@ function parseRouteStatements(tokens: Token[], start: number, end: number, scope
     if (scope.prefixUnknown) { i = parsed.close; continue; }
     const routeScope = { ...scope, middleware: [...scope.middleware] };
     let routeEnd = parsed.close, modifier = parsed.close + 1;
+    let resourceParameter: string | null = null;
+    let resourceSupported = true;
+    const resourceFilters: Array<{ include: boolean; actions: string[] }> = [];
     while (modifier + 2 < end && tokens[modifier]!.value === "->" && tokens[modifier + 2]!.value === "(") {
       const name = tokens[modifier + 1]!.value.toLowerCase(), call = callArgs(tokens, modifier + 2);
       if (!call) break;
@@ -344,11 +356,44 @@ function parseRouteStatements(tokens: Token[], start: number, end: number, scope
         const literal = call.args[0] ? literalString(call.args[0]!) : null, values = literal === null && call.args[0] ? simpleArrayStrings(call.args[0]!) : literal === null ? null : [literal];
         if (values) routeScope.middleware = routeScope.middleware.filter(value => !values.includes(value));
         else { routeScope.middlewareUnknown = true; limitations.push({ filePath, reason: "Route-level withoutMiddleware dinamis; status autentikasi tidak disimpulkan." }); }
+      } else if (resource && (name === "only" || name === "except")) {
+        const actions = call.args[0] && simpleArrayStrings(call.args[0]);
+        if (call.args.length !== 1 || !actions) resourceSupported = false;
+        else resourceFilters.push({ include: name === "only", actions });
+      } else if (resource && name === "parameters") {
+        const options = call.args[0];
+        if (call.args.length !== 1 || !options || options[0]?.value !== "[" || options.at(-1)?.value !== "]") resourceSupported = false;
+        else {
+          const mapping = splitTop(options, 1, options.length - 1).find(part => part[1]?.value === "=>" && literalString(part.slice(0, 1)) === path);
+          resourceParameter = mapping ? literalString(mapping.slice(2)) : null;
+          if (resourceParameter && !/^[a-z_][a-z0-9_-]*$/iu.test(resourceParameter)) resourceSupported = false;
+        }
+      } else if (resource && !["name", "names", "where", "scoped", "withtrashed"].includes(name)) {
+        resourceSupported = false;
       }
       modifier = call.close + 1;
     }
     if (routeScope.middlewareUnknown) limitations.push({ filePath, reason: `Route ${method.toUpperCase()} ${path} memiliki middleware dinamis; endpoint dicatat dengan aktor generik tanpa klaim akses publik atau terautentikasi.` });
-    out.push({ filePath, methods, path: joinPrefix(routeScope.prefix, path), controller: action.controller, controllerRef: action.controllerRef, action: action.action, start: tokens[i]!.start, end: tokens[routeEnd]!.end, scope: routeScope });
+    const emit = (verbs: string[], uri: string, handler: string) =>
+      out.push({ filePath, methods: verbs, path: joinPrefix(routeScope.prefix, uri), controller: action.controller, controllerRef: action.controllerRef, action: handler, start: tokens[i]!.start, end: tokens[routeEnd]!.end, scope: routeScope });
+    if (!resource) emit(methods!, path, action.action);
+    else if (!resourceSupported) limitations.push({ filePath, reason: "Resource route has dynamic or unsupported modifiers; endpoints are omitted." });
+    else {
+      const actions: Array<[string, string[], string]> = [
+        ["index", ["GET"], ""], ["create", ["GET"], "/create"], ["store", ["POST"], ""],
+        ["show", ["GET"], "/{parameter}"], ["edit", ["GET"], "/{parameter}/edit"],
+        ["update", ["PUT", "PATCH"], "/{parameter}"], ["destroy", ["DELETE"], "/{parameter}"],
+      ];
+      const selected = actions.filter(([handler]) => (method === "resource" || !["create", "edit"].includes(handler)) &&
+        resourceFilters.every(filter => filter.actions.includes(handler) === filter.include));
+      if (!resourceParameter && selected.some(([, , suffix]) => suffix.includes("{parameter}"))) {
+        limitations.push({ filePath, reason: "Resource member endpoints are omitted because the route has no literal parameter mapping." });
+      }
+      for (const [handler, verbs, suffix] of selected) {
+        if (suffix.includes("{parameter}") && !resourceParameter) continue;
+        emit(verbs, path + suffix.replace("parameter", resourceParameter?.replaceAll("-", "_") ?? ""), handler);
+      }
+    }
     i = routeEnd;
   }
 }
@@ -556,11 +601,181 @@ function exactCcmMethodCall(ccm: SemanticInput["ccm"], sourceNode: CcmNode | nul
   return matches.length === 1 ? matches[0]! : null;
 }
 function modelIndex(paths: string[], sources: Readonly<Record<string, Uint8Array>>): ModelInfo[] {
-  return paths.filter(path => applicationPhpSource(path) && /(?:^|\/)Models?\//u.test(path)).flatMap(path => {
+  return paths.filter(path => applicationPhpSource(path) && /(?:^|\/)Models?\/.+\.php$/u.test(path)).flatMap(path => {
     const sourceBytes = sources[path]!, source = new TextDecoder().decode(sourceBytes), declaration = phpClasses(source)[0], eloquent = eloquentClass(source);
     return declaration ? [{ path, name: declaration.name, namespace: declaration.namespace, fullName: declaration.namespace ? `${declaration.namespace}\\${declaration.name}` : declaration.name,
       start: declaration.start, end: declaration.end, eloquent: eloquent?.proven === true, overriddenMethods: new Set(declaration.methods.keys()) }] : [];
   });
+}
+
+function addEloquentModelRelations(fragment: SemanticFragment, input: SemanticInput, models: ModelInfo[]): void {
+  const directRelations = new Set(["belongsTo", "belongsToMany", "hasOne", "hasMany"]);
+  const modelsByClass = new Map<string, ModelInfo | null>();
+  for (const model of models) {
+    const key = model.fullName.toLowerCase();
+    modelsByClass.set(key, model.eloquent && !modelsByClass.has(key) ? model : null);
+  }
+  const stores = new Map(fragment.nodes.filter(node => node.kind === "store").map(node => [node.id, node]));
+  const relations = new Map<string, SemanticEdge>();
+  const sources = new Map(models.flatMap(model => model.eloquent ? [[model, new TextDecoder().decode(input.sources[model.path]!)] as const] : []));
+  for (const [model, source] of sources) {
+    const tokens = lex(source);
+    const declaration = phpClasses(source)[0];
+    if (!declaration) continue;
+    const imports = routeClassImports(source);
+    const sourceId = semanticId("store", model.path, 0, `eloquent:${model.name}`);
+    const keepStore = (candidate: ModelInfo, id: string) => {
+      if (stores.has(id)) return;
+      const node: SemanticNode = { id, kind: "store", label: humanLabel(candidate.name), featureId: null, confidence: "proven", technicalNodeIds: [],
+        reason: "Data entity declared by an Eloquent model with recognized framework inheritance.",
+        evidence: [evidenceSpan(candidate.path, input.sources[candidate.path]!, candidate.start, candidate.end, "declaration")] };
+      stores.set(id, node);
+      fragment.nodes.push(node);
+    };
+    for (const [methodName, methods] of declaration.methods) {
+      if (methods.length !== 1 || methods[0]?.visibility === "private" || methods[0]?.visibility === "protected") continue;
+      const method = methods[0]!;
+      const prefix = tokens.slice(method.bodyStart, method.bodyStart + 8);
+      if (prefix[0]?.value !== "return" || prefix[1]?.value !== "$this" || prefix[2]?.value !== "->" || !directRelations.has(prefix[3]?.value ?? "") ||
+        prefix[4]?.value !== "(" || prefix[5]?.kind !== "identifier" || prefix[6]?.value !== "::" || prefix[7]?.value.toLowerCase() !== "class" ||
+        model.overriddenMethods.has(prefix[3]!.value.toLowerCase())) continue;
+      const args = callArgs(tokens, method.bodyStart + 4);
+      if (!args || tokens[args.close + 1]?.value !== ";" || args.args[0]?.length !== 3) continue;
+      const target = modelsByClass.get(resolvePhpClassRef(prefix[5]!.value, model.namespace, imports).toLowerCase());
+      if (!target || target === model) continue;
+      const targetId = semanticId("store", target.path, 0, `eloquent:${target.name}`);
+      keepStore(model, sourceId);
+      keepStore(target, targetId);
+      const evidence = evidenceSpan(model.path, input.sources[model.path]!, prefix[1]!.start, tokens[args.close]!.end, "reference");
+      const pair = [sourceId, targetId].sort();
+      const key = pair.join("\0");
+      const existing = relations.get(key);
+      if (existing) existing.evidence = compactEvidence([...existing.evidence, evidence]);
+      else {
+        const id = semanticEdgeId(model.path, evidence.startByte, `eloquent-association:${methodName}:${key}`);
+        relations.set(key, { id, source: pair[0]!, target: pair[1]!, label: "references data object", confidence: "proven",
+          reason: "An Eloquent relationship method names a resolved model class. Cardinality and physical constraints are not inferred from the ArchiMate association.", evidence: [evidence] });
+      }
+    }
+  }
+  fragment.edges.push(...relations.values());
+}
+
+function addLaravelMigrationFields(fragment: SemanticFragment, input: SemanticInput, models: ModelInfo[], paths: string[]): void {
+  type Field = NonNullable<SemanticNode["dataFields"]>[number];
+  const tables = new Map<string, Map<string, Field>>();
+  const unsupported = new Set<string>();
+  const fieldTypes = new Set(["bigInteger", "boolean", "char", "date", "dateTime", "dateTimeTz", "decimal", "double", "enum", "float", "foreignId", "increments", "integer", "ipAddress", "json", "jsonb", "longText", "mediumText", "smallInteger", "string", "text", "time", "timestamp", "timestampTz", "tinyInteger", "unsignedBigInteger", "unsignedInteger", "uuid"]);
+  const literal = (token: Token | undefined) => token?.kind === "string" && /^[A-Za-z_]\w*$/u.test(token.value) ? token.value : null;
+  for (const path of paths.filter(path => applicationPhpSource(path) && /(?:^|\/)database\/migrations\/\d[\w-]*\.php$/u.test(path))) {
+    const bytes = input.sources[path]!, source = new TextDecoder().decode(bytes), tokens = lex(source);
+    const imports = routeClassImports(source);
+    const methods = findHandlers(tokens).get("up") ?? [];
+    if (methods.length !== 1 || !tokens.some((token, index) => token.value === "extends" &&
+      resolvePhpClassRef(tokens[index + 1]?.value ?? "", "", imports).toLowerCase() === "illuminate\\database\\migrations\\migration")) continue;
+    const method = methods[0]!;
+    const root = path.slice(0, path.lastIndexOf("database/migrations/"));
+    let scopeDepth = 0;
+    for (let i = method.bodyStart; i < method.bodyEnd; i++) {
+      const receiver = tokens[i]!;
+      if (receiver.value === "{" && receiver.kind === "symbol") scopeDepth++;
+      if (receiver.value === "}" && receiver.kind === "symbol") scopeDepth--;
+      if (receiver.kind !== "identifier" || tokens[i + 1]?.value !== "::" || tokens[i + 3]?.value !== "(" ||
+        resolvePhpClassRef(receiver.value, "", imports).toLowerCase() !== "illuminate\\support\\facades\\schema" ||
+        !["create", "table", "drop", "dropIfExists", "rename"].includes(tokens[i + 2]?.value ?? "")) continue;
+      const operation = tokens[i + 2]!.value;
+      const callEnd = matching(tokens, i + 3);
+      const table = literal(tokens[i + 4]);
+      if (!table || callEnd < 0) continue;
+      const key = root + table;
+      if (operation === "drop" || operation === "dropIfExists" || operation === "rename") {
+        unsupported.add(key);
+        const target = operation === "rename" ? literal(tokens[i + 6]) : null;
+        if (target) unsupported.add(root + target);
+        i = callEnd;
+        continue;
+      }
+      const start = i + 4;
+      const parameter = tokens[start + 5];
+      const simpleClosure = tokens[start + 1]?.value === "," && tokens[start + 2]?.value === "function" && tokens[start + 3]?.value === "(" &&
+        tokens[start + 4]?.kind === "identifier" && resolvePhpClassRef(tokens[start + 4]!.value, "", imports).toLowerCase() === "illuminate\\database\\schema\\blueprint" &&
+        parameter?.kind === "identifier" && parameter.value.startsWith("$") && tokens[start + 6]?.value === ")" && tokens[start + 7]?.value === "{";
+      // A conditional or custom migration cannot be replayed with this small static model.
+      if (!simpleClosure || scopeDepth !== 0 || ![";", "}", undefined].includes(tokens[i - 1]?.value) && i !== method.bodyStart) {
+        unsupported.add(key); i = callEnd; continue;
+      }
+      const closureEnd = matching(tokens, start + 7, "{", "}");
+      if (closureEnd < 0) { unsupported.add(key); i = callEnd; continue; }
+      if (operation === "create" && tables.has(key)) unsupported.add(key);
+      if (operation === "table" && !tables.has(key)) { i = callEnd; continue; }
+      const fields = tables.get(key) ?? new Map<string, Field>();
+      tables.set(key, fields);
+      for (let cursor = start + 8; cursor < closureEnd; cursor++) {
+        if (tokens[cursor]?.value !== parameter!.value || tokens[cursor + 1]?.value !== "->") {
+          // Only direct Blueprint statements are replayed.
+          if (tokens[cursor]?.value !== ";") { unsupported.add(key); break; }
+          continue;
+        }
+        const name = tokens[cursor + 2]?.value ?? "";
+        const call = callArgs(tokens, cursor + 3);
+        if (!call) { unsupported.add(key); break; }
+        let end = call.close + 1, optional = false, unknownNullable = false;
+        while (tokens[end]?.value === "->") {
+          const modifier = callArgs(tokens, end + 2);
+          if (!modifier) break;
+          if (tokens[end + 1]?.value === "nullable") {
+            const flag = modifier.args[0]?.[0]?.value;
+            optional = flag !== "false";
+            unknownNullable = flag !== undefined && flag !== "true" && flag !== "false";
+          }
+          end = modifier.close + 1;
+        }
+        if (tokens[end]?.value !== ";") { unsupported.add(key); break; }
+        const column = literal(call.args[0]?.[0]);
+        if (name === "dropColumn") {
+          const values = call.args.flat().filter(token => !["[", "]", ","].includes(token.value));
+          if (!values.length || values.some(token => !literal(token))) { unsupported.add(key); break; }
+          for (const token of values) fields.delete(token.value);
+        } else if (name === "renameColumn") {
+          const next = literal(call.args[1]?.[0]), previous = column ? fields.get(column) : null;
+          if (!column || !next) { unsupported.add(key); break; }
+          fields.delete(column);
+          if (previous) fields.set(next, { ...previous, name: next, evidence: evidenceSpan(path, bytes, tokens[cursor]!.start, tokens[end]!.end, "declaration") });
+        } else if (fieldTypes.has(name) || ["id", "timestamps", "softDeletes"].includes(name)) {
+          const names = name === "timestamps" ? ["created_at", "updated_at"] : [column ?? (name === "id" ? "id" : name === "softDeletes" ? "deleted_at" : "")];
+          if (names.some(field => !field) || unknownNullable) { unsupported.add(key); break; }
+          const evidence = evidenceSpan(path, bytes, tokens[cursor]!.start, tokens[end]!.end, "declaration");
+          const type = name === "id" ? "Big integer" : name === "timestamps" || name === "softDeletes" ? "Timestamp" : humanLabel(name);
+          for (const field of names) fields.set(field, { name: field, type, multiplicity: optional || name === "timestamps" || name === "softDeletes" ? "0..1" : "1", evidence });
+        } else if (!["foreign", "unique", "index", "primary", "dropForeign", "dropUnique", "dropIndex", "comment"].includes(name)) {
+          unsupported.add(key); break;
+        }
+        cursor = end;
+      }
+      i = callEnd;
+    }
+  }
+  const storeById = new Map(fragment.nodes.filter(node => node.kind === "store").map(node => [node.id, node]));
+  for (const model of models) {
+    if (!model.eloquent || model.overriddenMethods.has("gettable")) continue;
+    const store = storeById.get(semanticId("store", model.path, 0, `eloquent:${model.name}`));
+    if (!store) continue;
+    const source = new TextDecoder().decode(input.sources[model.path]!);
+    const tokens = lex(source);
+    if (tokens.some(token => token.value === "$connection")) continue;
+    const assignments = tokens.flatMap((token, i) => token.value === "$table" && tokens[i + 1]?.value === "=" &&
+      ["public", "protected", "private"].includes(tokens[i - 1]?.value ?? "") && tokens[i + 3]?.value === ";" ? [literal(tokens[i + 2])] : []);
+    if (assignments.length !== 1 || !assignments[0]) continue;
+    const root = model.path.match(/^(.*?)(?:app\/)?Models?\//u)?.[1];
+    if (root === undefined) continue;
+    const key = root + assignments[0];
+    if (unsupported.has(key)) {
+      fragment.limitations.push({ filePath: model.path, reason: `Atribut tabel ${assignments[0]} tidak ditampilkan karena ada perubahan migration yang tidak dapat direkonstruksi secara statis.` });
+      continue;
+    }
+    const fields = tables.get(key);
+    if (fields?.size) store.dataFields = [...fields.values()].slice(0, 100);
+  }
 }
 
 function staticModelRoot(tokens: Token[], operationIndex: number, statementStart: number): { reference: string; methods: string[]; start: number; end: number } | null {
@@ -584,6 +799,47 @@ function staticModelRoot(tokens: Token[], operationIndex: number, statementStart
     }
   }
   return null;
+}
+function boundModelRoot(tokens: Token[], handler: PhpMethod | undefined, operationIndex: number, path: string, captures?: ReadonlyMap<string, number>): ReturnType<typeof staticModelRoot> {
+  const receiver = tokens[operationIndex - 2];
+  if (!handler || tokens[operationIndex - 1]?.value !== "->" || receiver?.kind !== "identifier" ||
+    !/^\$[a-z_][a-z0-9_]*$/iu.test(receiver.value) || ["->", "?->", "::"].includes(tokens[operationIndex - 3]?.value ?? "")) return null;
+  const name = receiver.value.slice(1), snake = name.replace(/[A-Z]/gu, letter => `_${letter.toLowerCase()}`);
+  const routeNames = [...path.matchAll(/\{([a-z_][a-z0-9_]*)(?=[:?}])/giu)].map(match => match[1]);
+  if (!routeNames.includes(name) && !routeNames.includes(snake)) return null;
+  const parameter = handler.parameters.find(tokens => tokens.length === 2 && tokens[0]?.kind === "identifier" && tokens[1]?.value === receiver.value);
+  if (!parameter || (captures && !captures.has(receiver.value))) return null;
+  // An earlier use as a value could rebind the variable through a PHP reference.
+  for (let i = handler.bodyStart; i < operationIndex - 2; i += 1) {
+    if (tokens[i]?.kind === "identifier" && tokens[i]?.value === receiver.value && i !== captures?.get(receiver.value) &&
+      !["->", "?->"].includes(tokens[i + 1]?.value ?? "")) return null;
+  }
+  return { reference: parameter[0]!.value, methods: [tokens[operationIndex]!.value.toLowerCase()], start: parameter[0]!.start, end: parameter[1]!.end };
+}
+function transactionCallback(tokens: Token[], range: TokenRange, namespace: string, imports: Map<string, string>) {
+  const at = range.start;
+  const facade = tokens[at - 4];
+  if (tokens[at]?.value !== "function" || tokens[at + 1]?.value !== "(" || tokens[at + 2]?.value !== ")" ||
+    tokens[at - 1]?.value !== "(" || tokens[at - 2]?.value.toLowerCase() !== "transaction" || tokens[at - 3]?.value !== "::" ||
+    facade?.kind !== "identifier" || resolvePhpClassRef(facade.value, namespace, imports).toLowerCase() !== "illuminate\\support\\facades\\db") return null;
+  let brace = at + 3;
+  const captures = new Map<string, number>();
+  if (tokens[brace]?.value === "use" && tokens[brace + 1]?.value === "(") {
+    const close = matching(tokens, brace + 1);
+    if (close < 0 || close >= range.end) return null;
+    for (let i = brace + 2; i < close; i += 2) {
+      const token = tokens[i]!;
+      if (token.kind !== "identifier" || !/^\$[a-z_][a-z0-9_]*$/iu.test(token.value) ||
+        (i + 1 < close && tokens[i + 1]?.value !== ",")) return null;
+      captures.set(token.value, i);
+    }
+    brace = close + 1;
+  }
+  if (tokens[brace]?.value !== "{") return null;
+  const body = { start: tokens[at]!.start, end: tokens[range.end]!.end, bodyStart: brace + 1, bodyEnd: range.end, nameStart: facade.start, nameEnd: facade.end };
+  const terminal = directMethodReturnEnd(tokens, body);
+  const nested = deferredCallableRanges(tokens, body.bodyStart, body.bodyEnd);
+  return { body, terminal, nested, captures, evidence: { start: facade.start, end: tokens[at + 2]!.end } };
 }
 function controllerServiceBindings(tokens: Token[], handler: HandlerInfo, source: string): { owner: PhpClass | null; bindings: Map<string, { reference: string; evidence: Array<{ start: number; end: number }> }>; parameters: Map<string, string> } {
   const owner = phpClasses(source).find(item => handler.start >= item.start && handler.start < item.end) ?? null;
@@ -915,8 +1171,8 @@ export function extractLaravel(input: SemanticInput): SemanticFragment {
     parseRouteStatements(tokens, 0, tokens.length, { prefix: "", middleware: [], prefixUnknown: false, middlewareUnknown: false }, routeInfo, fragment.limitations, file, routeClassImports(source));
     if (routeInfo.length > routeCountBefore && /(?:^|\/)routes\/api\.php$/iu.test(file)) fragment.limitations.push({ filePath: file, reason: "Prefix runtime routes/api.php (misalnya /api) dapat ditentukan pada konfigurasi bootstrap Laravel dan tidak disimpulkan dari deklarasi route saja." });
   }
-  if (!routeInfo.length) return fragment;
-  fragment.frameworks.push("Laravel API");
+  if (routeInfo.length) fragment.frameworks.push("Laravel API");
+  const models = modelIndex(paths, input.sources);
   const ccmNodes = input.ccm.nodes;
   const addNode = (node: SemanticNode) => {
     const existing = fragment.nodes.find(item => item.id === node.id);
@@ -1063,9 +1319,9 @@ export function extractLaravel(input: SemanticInput): SemanticFragment {
             feature.edgeIds.push(edgeId);
           }
         };
-        const models = modelIndex(paths, input.sources);
         const knownOperations = new Set(["create", "insert", "upsert", "save", "update", "updateorcreate", "firstorcreate", "delete", "destroy", "first", "find", "findorfail", "firstorfail", "get", "all", "count", "exists", "pluck", "value", "sum", "paginate"]);
         const controllerClassInfo = phpClasses(handlerSource).find(item => handler.start >= item.start && handler.start < item.end);
+        const controllerMethod = controllerClassInfo?.methods.get(route.action.toLowerCase())?.find(method => method.start === handler.start);
         const controllerNamespace = controllerClassInfo?.namespace ?? "";
         const controllerImports = routeClassImports(handlerSource);
         const controllerMethodNode = ccmMethodNode(ccmNodes, handlerPath, handlerSource, handler, route.action);
@@ -1138,23 +1394,35 @@ export function extractLaravel(input: SemanticInput): SemanticFragment {
           }
         }
         const terminalReturnEnd = directMethodReturnEnd(handlerTokens, handler);
+        const transactions = new Map(handlerFlow.deferredRanges.flatMap(range => {
+          const context = transactionCallback(handlerTokens, range, controllerNamespace, controllerImports);
+          return context ? [[range.start, context] as const] : [];
+        }));
         for (let tokenIndex = handler.bodyStart; tokenIndex < handler.bodyEnd; tokenIndex += 1) {
           if (terminalReturnEnd >= 0 && tokenIndex > terminalReturnEnd) {
             if (["::", "->"].includes(handlerTokens[tokenIndex - 1]?.value ?? "") && knownOperations.has(handlerTokens[tokenIndex]!.value.toLowerCase())) fragment.limitations.push({ filePath: handlerPath, reason: "ORM call setelah unconditional method-level return tidak dapat dijalankan dan dihilangkan dari alur request." });
             break;
           }
           const deferred = rangeAt(handlerFlow.deferredRanges, tokenIndex);
-          if (deferred) {
+          const transaction = deferred && transactions.get(deferred.start);
+          if (deferred && !transaction) {
             if (handlerTokens.slice(deferred.start, deferred.end + 1).some((candidate, index, slice) => knownOperations.has(candidate.value.toLowerCase()) && ["::", "->"].includes(slice[index - 1]?.value ?? ""))) {
               fragment.limitations.push({ filePath: handlerPath, reason: "ORM call di dalam nested closure/function tidak diperluas menjadi alur request karena callback tersebut mungkin tertunda." });
             }
             tokenIndex = deferred.end; continue;
           }
+          if (transaction) {
+            if (tokenIndex < transaction.body.bodyStart || tokenIndex >= transaction.body.bodyEnd ||
+              (transaction.terminal >= 0 && tokenIndex > transaction.terminal)) continue;
+            const nested = rangeAt(transaction.nested, tokenIndex);
+            if (nested) { tokenIndex = nested.end; continue; }
+          }
           const tokenNode = handlerTokens[tokenIndex]!;
           if (tokenNode.kind !== "identifier" || !knownOperations.has(tokenNode.value.toLowerCase()) || handlerTokens[tokenIndex + 1]?.value !== "(") continue;
           if (!["::", "->"].includes(handlerTokens[tokenIndex - 1]?.value ?? "")) continue;
-          const statementStart = Math.max(handler.bodyStart, handlerTokens.slice(handler.bodyStart, tokenIndex).map(t => t.value).lastIndexOf(";") + handler.bodyStart + 1);
-          const root = staticModelRoot(handlerTokens, tokenIndex, statementStart);
+          const bodyStart = transaction?.body.bodyStart ?? handler.bodyStart;
+          const statementStart = Math.max(bodyStart, handlerTokens.slice(bodyStart, tokenIndex).map(t => t.value).lastIndexOf(";") + bodyStart + 1);
+          const root = staticModelRoot(handlerTokens, tokenIndex, statementStart) ?? boundModelRoot(handlerTokens, controllerMethod, tokenIndex, route.path, transaction?.captures);
           if (!root) continue;
           const resolvedCandidate = resolvePhpClassRef(root.reference, controllerNamespace, controllerImports);
           const modelMatches = models.filter(model => model.fullName.toLowerCase() === resolvedCandidate.toLowerCase());
@@ -1179,13 +1447,14 @@ export function extractLaravel(input: SemanticInput): SemanticFragment {
           const rootEvidence = evidenceSpan(handlerPath, handlerBytes, root.start, root.end, "reference");
           const modelEvidence = evidenceSpan(modelPath, modelBytes, modelDeclaration.start, modelDeclaration.end, "declaration");
           addNode({ id: storeId, kind: "store", label: humanLabel(modelName), featureId, confidence,
-            reason: modelDeclaration.eloquent ? "Static model call terhubung ke deklarasi model Eloquent." : "Static model call ditemukan, tetapi inheritance Eloquent belum terbukti.",
+            reason: modelDeclaration.eloquent ? "Pemanggilan model terhubung ke deklarasi model Eloquent." : "Pemanggilan model ditemukan, tetapi inheritance Eloquent belum terbukti.",
             evidence: [rootEvidence, modelEvidence], technicalNodeIds: ccmNodes.filter(node => node.kind === "Class" && node.name === modelName && node.filePath === modelPath).map(node => node.id) });
           const operationEvidence = evidenceSpan(handlerPath, handlerBytes, tokenNode.start, handlerTokens[tokenIndex + 1]!.end, "reference");
+          const transactionEvidence = transaction ? [evidenceSpan(handlerPath, handlerBytes, transaction.evidence.start, transaction.evidence.end, "reference")] : [];
           for (const operation of operationKinds) {
             const edgeId = semanticEdgeId(handlerPath, Buffer.byteLength(handlerSource.slice(0, tokenNode.start), "utf8"), `store:${controllerId}:${storeId}:${operation}`);
             addEdge({ id: edgeId, source: controllerId, target: storeId, label: eloquentCrudLabel(operation), confidence, dataOperation: operation,
-              reason: `Method controller yang terhubung dengan route menjalankan ${operation} melalui chain query Eloquent statis.`, evidence: [rootEvidence, modelEvidence, operationEvidence] });
+              reason: `Method controller yang terhubung dengan route memanggil operasi Eloquent ${operation} pada model yang dapat diidentifikasi.`, evidence: [rootEvidence, modelEvidence, operationEvidence, ...transactionEvidence] });
             feature.nodeIds.push(storeId); feature.edgeIds.push(edgeId);
           }
           linkBranchUse(storeId, tokenNode.start, handlerTokens[tokenIndex + 1]!.end, "model operation");
@@ -1202,6 +1471,8 @@ export function extractLaravel(input: SemanticInput): SemanticFragment {
     fragment.features.push({ id: feature.id, label: feature.label, entryNodeIds: [...new Set(feature.entryNodeIds)], nodeIds: uniqueNodes, edgeIds: [...new Set([...uniqueEdges, ...linkedEdges])], evidence: feature.evidence });
     ensureFeatureNode(fragment, feature.id, feature.label, feature.evidence, "proven", "Fitur diturunkan dari controller yang dirujuk route literal dan evidence route yang cocok.");
   }
+  addEloquentModelRelations(fragment, input, models);
+  addLaravelMigrationFields(fragment, input, models, paths);
   fragment.nodes = [...new Map(fragment.nodes.map(node => [node.id, node])).values()].sort((a, b) => a.id.localeCompare(b.id));
   fragment.edges = [...new Map(fragment.edges.map(edge => [edge.id, edge])).values()].sort((a, b) => a.id.localeCompare(b.id));
   fragment.features.sort((a, b) => a.id.localeCompare(b.id));
