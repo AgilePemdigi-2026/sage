@@ -1,13 +1,12 @@
 # language: en
 
-@sprint1 @controlled @browser @issue_5
-Feature: GitHub authentication permission denial and retry
+@sprint1
+Feature: GitHub authentication and workspace protection
   As a developer
-  I want to receive a clear message and retry option if I cancel GitHub access
-  So that I can safely reconnect my GitHub account at any time
+  I want to sign in with GitHub and keep workspace pages protected
+  So that my account credentials and analyses stay isolated
 
-  @US_GH_01 @SAGE_FR_GH_08 @SAGE_FR_GH_10
-  Scenario: Developer denies GitHub access permission and retries login
+  Scenario: Developer denies GitHub permission and sees a retryable login page
     Given I am on "/"
     When I press "Sign in"
     Then I should be on "/login"
@@ -17,6 +16,12 @@ Feature: GitHub authentication permission denial and retry
     When the controlled GitHub denial callback is returned
     Then I should be on "/login?error=denied"
     And I should see "GitHub access request was cancelled. You can start signing in again anytime."
-    And I should see "Sign in with GitHub"
     And the button "Sign in with GitHub" is enabled
     And the denial response exposes no OAuth state and starts no authorization request
+
+  Scenario: Unauthenticated visitor is redirected from workspace to login
+    Given the browser has no SAGE session cookie
+    When I open "/workspace"
+    Then I should be on "/login?reason=auth-required&from=workspace"
+    And I should see "Please sign in first to open Workspace."
+    And no external request was made

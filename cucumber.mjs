@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 const reportDirectory = resolve(process.env.SAGE_BDD_REPORT_DIR ?? "artifacts/bdd/local");
 
 const configuration = {
-  paths: ["tests/bdd/features/**/*.feature"],
+  paths: ["tests/bdd/sprint-1/**/*.feature"],
   import: ["tests/bdd/support/**/*.ts", "tests/bdd/steps/**/*.ts"],
   tags: "@sprint1",
   parallel: 0,

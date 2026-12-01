@@ -3,7 +3,7 @@ const directory = resolve(
   process.env.SAGE_BDD_REPORT_DIR ?? "artifacts/bdd/sprint2-local",
 );
 const configuration = {
-  paths: ["tests/bdd/sprint2/*.feature"],
+  paths: ["tests/bdd/sprint-2/**/*.feature"],
   import: ["tests/bdd/sprint2/steps.ts"],
   tags: process.env.SAGE_BDD_USER_SCENARIOS_ONLY === "1"
     ? "@sprint2 and @srs"

@@ -1,5 +1,5 @@
 const configuration = {
-  paths: ["tests/bdd/semantic/*.feature"],
+  paths: ["tests/bdd/sprint-3/**/*.feature"],
   import: ["tests/bdd/semantic/steps.ts"],
   tags: "@semantic",
   parallel: 0,

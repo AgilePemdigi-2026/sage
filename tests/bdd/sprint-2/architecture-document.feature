@@ -1,11 +1,12 @@
 # language: en
-@sprint2 @srs @controlled @application_browser
+
+@sprint2 @srs @application_browser
 Feature: Read and export Architecture Definition Document
   As a software architect
-  I want to read and export the generated Architecture Definition Document
-  So that I can review, validate, and share evidence-grounded architecture baselines
+  I want to view and export the Architecture Definition Document
+  So that I can share evidence-grounded architecture baselines with stakeholders
 
-  @B7_5_1 @browser_document
+  @browser_document
   Scenario: Open the Architecture Definition Document from analysis results
     Given I am on "/analyses/{analysisId}"
     When I follow "Open documentation"
@@ -16,7 +17,7 @@ Feature: Read and export Architecture Definition Document
     When I open documentation section "UML Class Diagram"
     Then I should see "UML Class Diagram"
 
-  @B7_5_2 @browser_pdf
+  @browser_pdf
   Scenario: Export Architecture Definition Document to PDF
     Given I am on "/analyses/{analysisId}/document"
     When I press "Export PDF"
@@ -24,7 +25,7 @@ Feature: Read and export Architecture Definition Document
     When I download the "PDF" document
     Then the downloaded "PDF" file should match the completed export
 
-  @B7_5_3 @browser_markdown
+  @browser_markdown
   Scenario: Export Architecture Definition Document to Markdown
     Given I am on "/analyses/{analysisId}/document"
     When I press "Export Markdown"
@@ -32,7 +33,7 @@ Feature: Read and export Architecture Definition Document
     When I download the "Markdown" document
     Then the downloaded "Markdown" file should match the completed export
 
-  @B7_5_4 @browser_pdf
+  @browser_pdf
   Scenario: Retry a failed PDF export after transient failure
     Given I am on "/analyses/{analysisId}/document"
     And the next "PDF" export will fail
