@@ -30,7 +30,7 @@ Pada workspace ADD, gunakan **Generate Phase C baseline** jika dokumen belum dib
 
 ## Ekspor dan history
 
-Markdown dan LaTeX dibuat dari model ADD dan review revision yang sama. Markdown merangkum catalog, functional decomposition, matrix, relasi, limitation, dan evidence secara ringkas. Download LaTeX menghasilkan file source untuk dikompilasi. Gunakan **Print / Save as PDF** untuk PDF A4 dari browser dan periksa pagination diagram sebelum membagikannya.
+Markdown, LaTeX, dan PDF dibuat dari model ADD dan review revision yang sama. Markdown dan LaTeX menyertakan tabel katalog, dekomposisi fungsional, matriks, relasi, limitation, serta tautan evidence ber-anchor baris (`#Lstart-Lend`) dengan label file ringkas. Unduh PDF langsung dari panel ekspor (dikompilasi di server memakai Tectonic dengan cache bundle TeX) atau unduh source LaTeX untuk kompilasi lokal.
 
 History menyediakan pencarian dan navigasi hasil milik akun aktif. Hasil disimpan sampai pemilik menghapusnya. Penghapusan analisis terminal meminta konfirmasi dan membersihkan snapshot serta ekspor; cleanup yang gagal dapat dicoba kembali. Analisis atau ekspor aktif tidak dapat dihapus.
 

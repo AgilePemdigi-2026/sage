@@ -12,12 +12,12 @@ npm run check
 
 | Kebutuhan | Panduan / command |
 | --- | --- |
-| Sprint 1, skenario SRS | [BDD Sprint 1](BDD_SPRINT1.md) |
-| Sprint 2, skenario SRS dan pendukung | [BDD Sprint 2](BDD_SPRINT2.md) |
-| Semantik | `npm run test:semantic`; browser/database/export memiliki runner opt-in tersendiri pada package scripts |
+| BDD Sprint 1 (`tests/bdd/sprint-1/`) | `npm run test:bdd:dry` dan [BDD Sprint 1](BDD_SPRINT1.md) |
+| BDD Sprint 2 (`tests/bdd/sprint-2/`) | `npx cucumber-js --config cucumber-sprint2.mjs --dry-run` dan [BDD Sprint 2](BDD_SPRINT2.md) |
+| BDD Sprint 3 / Semantik (`tests/bdd/sprint-3/`) | `npm run test:semantic` dan `npm run test:bdd:semantic` |
 | Replay demo | [Final demo](FINAL_DEMO.md) |
 | Requirement dan cakupan | [Test plan](../planning/TEST_PLAN.md) |
 
 Suite integrasi yang melakukan seed/cleanup hanya boleh memakai database serta storage disposable yang disebut runner. Jangan menggunakan database produksi atau mengganti guard nama database agar tes bisa berjalan. OAuth provider nyata terpisah dari sesi fixture sintetis.
 
-Laporan run disimpan pada `artifacts/` lokal; evidence terpilih berada pada [arsip QA](../archive/qa/) dan [evidence terstruktur](../evidence/). Baca tanggal, commit, scope, kegagalan, dan retest bersama. Pemindahan dokumentasi tidak berarti seluruh suite dijalankan ulang. Gunakan Given/When/Then berbahasa Inggris dengan parameter berpetik dua sesuai konvensi SRS proyek.
+Laporan run disimpan pada `artifacts/` lokal; evidence terpilih berada pada [arsip QA](../archive/qa/) dan [evidence terstruktur](../evidence/). Baca tanggal, commit, scope, kegagalan, dan retest bersama. Seluruh skenario BDD Gherkin memakai struktur User Story dan gaya Behat/Mink berbahasa Inggris dengan parameter berpetik dua (`"..."`), tanpa hardcode label antarmuka berbahasa Indonesia.

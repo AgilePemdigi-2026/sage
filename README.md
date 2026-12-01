@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/readme-banner.svg" alt="SAGE — Source-code Architecture Graph Extraction" width="100%" />
+<img src="docs/assets/readme-banner.svg" alt="SAGE: Source-code Architecture Graph Extraction" width="100%" />
 
 # SAGE
 
@@ -35,7 +35,7 @@
 
 ## Overview
 
-**SAGE** mengubah repository GitHub (JavaScript/TypeScript, PHP, dan subset Python beserta kontrak SQL, Prisma, OpenAPI, serta Docker Compose) menjadi **Code Knowledge Graph (CKG)** dan baseline **TOGAF ADM Phase C Architecture Definition Document (ADD)** — mencakup **Data Architecture** dan **Application Architecture** — di mana setiap elemen, katalog, matriks, dan relasi ditautkan langsung ke **file, baris kode, dan commit SHA** sumbernya.
+**SAGE** mengubah repository GitHub (JavaScript/TypeScript, PHP, dan subset Python beserta kontrak SQL, Prisma, OpenAPI, serta Docker Compose) menjadi **Code Knowledge Graph (CKG)** dan baseline **TOGAF ADM Phase C Architecture Definition Document (ADD)** yang mencakup **Data Architecture** dan **Application Architecture**. Setiap elemen, katalog, matriks, dan relasi ditautkan langsung ke **file, baris kode, dan commit SHA** sumbernya.
 
 Pendekatan SAGE mengikuti taksonomi *Software Architecture Reconstruction (SAR)* yang memisahkan fase ekstraksi statis (*static data extraction*), fusi model kanonik (*canonical code model*), abstraksi semantik (*domain/framework abstraction*), dan verifikasi berbasis bukti (*evidence-grounded validation*) tanpa pernah mengeksekusi kode target.
 
@@ -65,12 +65,12 @@ flowchart LR
   E --> F["6. Review & Ekspor (MD / TeX / PDF)"]
 ```
 
-1. **Login GitHub** — Autentikasi lewat GitHub App; kredensial dienkripsi di server ([Panduan GitHub App](docs/guides/GITHUB_APP_SETUP.md)).
-2. **Pilih Repo & Commit** — Validasi target repository, branch, dan full commit SHA immutable ([Panduan Penggunaan](docs/guides/USAGE.md)).
-3. **Analisis Statis 9 Tahap** — Unduh snapshot terverifikasi, deteksi bahasa, parse AST, resolusi simbol, bangun CKG, dan ekstraksi semantik ([Spesifikasi Analisis](docs/reference/ANALYSIS_SPEC.md)).
-4. **Code Knowledge Graph** — Eksplorasi struktur kode dan relasi antarsimbol hingga baris sumbernya.
-5. **Baseline TOGAF Phase C ADD** — Proyeksi fakta sumber ke elemen & relasi ArchiMate 3.2 dengan opsi pengayaan narasi terikat fakta ([Referensi TOGAF ADD](docs/reference/TOGAF_ADD.md)).
-6. **Review & Ekspor** — Simpan koreksi sebagai overlay berversi, lalu unduh dokumen siap cetak dalam format Markdown, LaTeX, atau PDF.
+1. **Login GitHub:** autentikasi lewat GitHub App; kredensial dienkripsi di server ([Panduan GitHub App](docs/guides/GITHUB_APP_SETUP.md)).
+2. **Pilih Repo & Commit:** validasi target repository, branch, dan full commit SHA immutable ([Panduan Penggunaan](docs/guides/USAGE.md)).
+3. **Analisis Statis 9 Tahap:** unduh snapshot terverifikasi, deteksi bahasa, parse AST, resolusi simbol, bangun CKG, dan ekstraksi semantik ([Spesifikasi Analisis](docs/reference/ANALYSIS_SPEC.md)).
+4. **Code Knowledge Graph:** eksplorasi struktur kode dan relasi antarsimbol hingga baris sumbernya.
+5. **Baseline TOGAF Phase C ADD:** proyeksi fakta sumber ke elemen dan relasi ArchiMate 3.2 dengan opsi pengayaan narasi terikat fakta ([Referensi TOGAF ADD](docs/reference/TOGAF_ADD.md)).
+6. **Review & Ekspor:** simpan koreksi sebagai overlay berversi, lalu unduh dokumen siap cetak dalam format Markdown, LaTeX, atau PDF.
 
 ---
 
@@ -154,6 +154,6 @@ Lihat peta dokumentasi lengkap di **[docs/README.md](docs/README.md)** atau pand
 
 ## Kontribusi & Lisensi
 
-Kontribusi sangat terbuka — silakan baca [CONTRIBUTING.md](CONTRIBUTING.md) untuk konvensi branch, pengujian, dan review.
+Kontribusi sangat terbuka. Silakan baca [CONTRIBUTING.md](CONTRIBUTING.md) untuk konvensi branch, pengujian, dan review.
 
 Dirilis di bawah **[MIT License](LICENSE)**. Copyright © 2026 AgilePemdigi-2026 (SAGE).

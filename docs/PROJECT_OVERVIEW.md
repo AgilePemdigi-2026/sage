@@ -1,8 +1,8 @@
 # SAGE Project Overview
 
-Dokumen ini adalah titik awal bagi AI agent dan kontributor yang perlu memahami tujuan, fitur, arsitektur, batas analyzer, cara verifikasi, dan aturan kerja SAGE. Isinya menjelaskan checkout repository, bukan jaminan bahwa layanan production sedang sehat.
+Dokumen ini adalah titik awal bagi kontributor yang perlu memahami tujuan, fitur, arsitektur, batas analyzer, cara verifikasi, dan aturan kerja SAGE. Isinya menjelaskan checkout repository, bukan jaminan bahwa layanan production sedang sehat.
 
-**Diperbarui:** 20 November 2026  
+**Diperbarui:** 2 Desember 2026  
 **Tujuan utama:** menganalisis satu snapshot repository dan menyusun **Architecture Definition Document (ADD) baseline untuk Data Architecture dan Application Architecture** yang dapat ditelusuri ke source.
 
 ## 1. Ringkasan proyek
@@ -57,8 +57,8 @@ flowchart LR
 | Code Knowledge | Menelusuri graph source, memfilter/mencari node, fokus pada relasi sekitar, dan membuka evidence/source melalui inspector | Mode graph adalah proyeksi visual; batas render UI tidak mengubah CKG canonical yang tersimpan. |
 | TOGAF ADD | Membuat dokumen baseline Data dan Application Architecture dari CKG + semantic model satu snapshot | Pipeline selesai tidak otomatis berarti ADD sudah dibuat; pengguna menekan Generate ADD. |
 | ADD review | Mengoreksi label, kelompok fitur, dan review state melalui overlay berversi | Koreksi tidak boleh mengubah fakta source atau menambah relasi arsitektur manual. Revisi usang ditolak sebagai conflict. |
-| Narrative LLM | Opsional; hanya diminta setelah checkbox consent di Generate ADD | LLM menulis narasi, bukan fakta. Jika gagal/tidak dikonfigurasi, narasi deterministik tetap dipakai. |
-| ADD exports | Markdown, source LaTeX, dan print-to-PDF A4 dari model/review yang sedang ditampilkan | PDF aktif berasal dari browser print, bukan pipeline export worker lama. LaTeX perlu dikompilasi sendiri. |
+| Narrative LLM | Opsional; hanya diminta setelah checkbox consent di Generate ADD melalui endpoint OpenAI-compatible (`response_format: { type: "json_object" }`) dengan deduplikasi request paralel | LLM menulis narasi, bukan fakta. Jika gagal atau tidak dikonfigurasi, narasi deterministik tetap dipakai. |
+| ADD exports | Markdown, source LaTeX, dan PDF A4 yang dikompilasi di server lewat Tectonic (dengan cache bundle TeX, cache PDF in-memory, dan cooldown per akun) | Markdown dan LaTeX mempertahankan label file ringkas di tabel sekaligus tautan evidence ber-anchor baris (`#Lstart-Lend`). |
 | Deletion | Pemilik dapat menghapus analysis dan data turunan melalui alur yang memerlukan konfirmasi | Perubahan lifecycle storage harus mengikuti reader/cleanup dan migrasi database yang terkait. |
 
 Detail pemakaian ada di [Usage guide](guides/USAGE.md), sedangkan kontrak teknis ada di [API contract](reference/API_CONTRACT.md).
@@ -69,17 +69,15 @@ ADD aktif mengikuti cakupan TOGAF Phase C untuk Data dan Application Architectur
 
 | Bagian ADD | Isi yang dapat dibuat | Batas interpretasi |
 | --- | --- | --- |
-| Data Principles | Tempat untuk prinsip yang disetujui organisasi | Tidak ditebak dari source; perlu input otoritas arsitektur. |
 | Baseline Data Architecture | Narasi ringkas keadaan data yang ditemukan | Tidak berisi target state atau gap yang tidak diberikan. |
-| Business Data Model | Katalog data entity, kelompok fitur, owner/distribution bila tersedia, status review, evidence | Owner dan distribusi fisik sering tidak tersedia dari source dan harus tetap unknown. |
-| Logical Data Model | ArchiMate Data Structure view dan relationship register | Hanya data object dan relasi yang didukung deklarasi atau evidence source. |
-| Data Management Process Model | Status penilaian/ketersediaan informasi | Governance, stewardship, retention, dan prosedur tidak diinferensikan. |
-| Data Entity / Business Function Matrix | Matriks penilaian hubungan | Tanpa business function catalog terverifikasi, SAGE tidak mengarang mapping. |
+| Data Entity Catalog | Katalog data entity, kelompok fitur, akses aplikasi, deskripsi, dan evidence | Owner dan distribusi fisik tidak tersedia dari source dan tidak ditebak. |
+| Logical Data Model | Atribut, tipe, dan relasi yang dideklarasikan di schema atau model backend | Deklarasi dinamis atau migrasi tidak didukung tidak ditebak. |
+| ArchiMate Information Structure View | Diagram relasi inti antar data object dan relationship register | Hanya data object dan relasi yang didukung deklarasi atau evidence source. |
 | Data Entity / Application Component CRUD Matrix | C/R/U/D yang didukung operasi backend; nilai lainnya unknown | Nama halaman, button, route method, atau nama tabel saja tidak membuktikan operasi CRUD. |
-| Application Design | Narasi baseline serta ArchiMate Application Cooperation view | Hubungan internal source tidak otomatis berarti integrasi antaraplikasi. |
-| Application Portfolio | Inventaris component/aplikasi yang ditemukan dalam repository | Satu repository tidak otomatis sama dengan satu aplikasi yang sudah deployed. |
-| Logical Application Components | Fungsi dan service yang dikenali extractor | Hanya pola statis yang didukung; tidak menjanjikan dekomposisi lengkap. |
-| Interface Catalog | Endpoint, interface, protocol/contract dan evidence yang dikenali | Hanya route/contract yang didukung extractor. |
+| Baseline Application Architecture | Narasi baseline serta ArchiMate Application Cooperation view | Hubungan internal source tidak otomatis berarti integrasi antaraplikasi. |
+| Application Portfolio Catalog | Inventaris komponen aplikasi yang dideklarasikan melalui Docker Compose build context | Satu repository tidak otomatis sama dengan aplikasi terpisah yang sudah deployed. |
+| Functional Decomposition | Fungsi dan service yang dikenali extractor beserta kelompok fiturnya | Hanya pola statis yang didukung; tidak menjanjikan dekomposisi lengkap. |
+| Interface Catalog | Endpoint, interface, protocol/contract, provider/consumer, dan evidence | Hanya route/contract yang didukung extractor. |
 | Application Interaction Matrix | Interaksi antaraplikasi yang terpisah bila ada bukti komunikasi | Matriks kosong berarti tidak ada mekanisme yang terkonfirmasi pada snapshot, bukan bukti bahwa interaksi tidak pernah ada. |
 
 Data model ADD canonical disimpan terpisah dari legacy document model. Overlay review bersifat append-only dan owner-scoped. Markdown, LaTeX, dan PDF harus membaca model serta review revision yang sama. Lihat [TOGAF ADD reference](reference/TOGAF_ADD.md), [scope freeze](planning/TOGAF_ADD_SCOPE_FREEZE.md), dan [traceability/acceptance](planning/TOGAF_ADD_TRACEABILITY.md).
@@ -238,18 +236,18 @@ These commands existing in `package.json` does not mean they were run in the cur
 
 ## 9. Documentation map
 
-- [Documentation home](README.md) — index by user need.
-- [Guides](guides/README.md) — use the product, local setup, GitHub App, testing, troubleshooting.
-- [Architecture](reference/ARCHITECTURE.md) — runtime services, pipeline, identity, snapshots and persistence.
-- [Analysis specification](reference/ANALYSIS_SPEC.md) — supported source model, analyzer/evidence constraints and failure behavior.
-- [Semantic analysis](reference/SEMANTIC_ANALYSIS.md) — feature flows, confidence, CRUD proof, overlay and limitations.
-- [TOGAF ADD](reference/TOGAF_ADD.md) — sections, ArchiMate scope, outputs and narrative behavior.
-- [ADD traceability](planning/TOGAF_ADD_TRACEABILITY.md) — acceptance mapping and the evidence/limits recorded for it.
-- [Data model](reference/DATA_MODEL.md) and [API contract](reference/API_CONTRACT.md) — persistence and endpoint semantics.
-- [Document presentation](reference/DOCUMENT_PRESENTATION.md) — ADD/print/export layout rules.
-- [Operations](operations/README.md) — deployment, resource limits, backup and recovery.
-- [Planning](planning/README.md) and [archive](archive/README.md) — requirements and dated historical evidence.
-- [Contribution workflow](../CONTRIBUTING.md) — issue, branch, tests, PR, review, Conventional Commits and secret handling.
+- [Documentation home](README.md): index by user need.
+- [Guides](guides/README.md): use the product, local setup, GitHub App, testing, troubleshooting.
+- [Architecture](reference/ARCHITECTURE.md): runtime services, pipeline, identity, snapshots and persistence.
+- [Analysis specification](reference/ANALYSIS_SPEC.md): supported source model, analyzer/evidence constraints and failure behavior.
+- [Semantic analysis](reference/SEMANTIC_ANALYSIS.md): feature flows, confidence, CRUD proof, overlay and limitations.
+- [TOGAF ADD](reference/TOGAF_ADD.md): sections, ArchiMate scope, outputs and narrative behavior.
+- [ADD traceability](planning/TOGAF_ADD_TRACEABILITY.md): acceptance mapping and the evidence/limits recorded for it.
+- [Data model](reference/DATA_MODEL.md) and [API contract](reference/API_CONTRACT.md): persistence and endpoint semantics.
+- [Document presentation](reference/DOCUMENT_PRESENTATION.md): ADD/print/export layout rules.
+- [Operations](operations/README.md): deployment, resource limits, backup and recovery.
+- [Planning](planning/README.md) and [archive](archive/README.md): requirements and dated historical evidence.
+- [Contribution workflow](../CONTRIBUTING.md): issue, branch, tests, PR, review, Conventional Commits and secret handling.
 
 ## 10. Guidance for future AI agents
 

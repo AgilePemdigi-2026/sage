@@ -25,7 +25,7 @@ The generated baseline represents what was found in one snapshot. Enterprise dat
 
 ## Exports and recovery
 
-The workspace, Markdown, and LaTeX use the same canonical baseline and optional corrections. Markdown uses compact relationship tables with pinned file links. The workspace provides line-level evidence. The PDF is compiled from the same LaTeX renderer used by **Download LaTeX** and includes vector diagrams when the source supports them.
+The workspace, Markdown, LaTeX, and PDF use the same canonical baseline and optional corrections. Markdown and LaTeX keep compact file labels in dense tables while preserving line-level GitHub evidence anchors (`#LstartLine-LendLine`) in every link target. The server compiles PDF directly from the same LaTeX renderer via Tectonic (with pre-warmed TeX bundle cache and in-memory PDF caching) and includes vector diagrams when the source supports them.
 
 If the page reports an analysis failure, open **Progres** to see the stage that stopped. A completed analysis with a missing or mismatched snapshot needs a new analysis at the same commit. A PDF compilation or server storage error leaves Markdown and LaTeX available from the generated document. Include the request ID when reporting a recurring error.
 

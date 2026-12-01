@@ -12,7 +12,7 @@ Suite ini memberi bukti parsial pada beberapa bagian kontrak. Tidak ada skenario
 
 ## Status revisi dan bukti historis
 
-Revisi parameter petik dua saat ini: **PASS — 20 skenario, 156 langkah**, run `2026-10-25T09-11-51-985Z` pada commit tes `9095ef4`. Lint berkas BDD dan typecheck lulus. Run menggunakan PostgreSQL disposable baru dan memasang berkas tes saat ini pada production image teruji dari 23 Oktober; source aplikasi tidak berubah sehingga image aplikasi tidak dibangun ulang. Semua container/network uji dibersihkan setelah eksekusi. Manifest, JSON, dan HTML tersedia di `artifacts/bdd/2026-10-25T09-11-51-985Z/`. Dry-run mengenali seluruh 20 skenario/156 langkah tanpa step undefined. Kontrol negatif dengan diagnostic petik dua yang sengaja salah menghasilkan exit 1 pada assertion, membuktikan nilai parameter dipakai; laporan kontrol `negative-quoted-value-1792919398775676000` merupakan kegagalan yang diharapkan, bukan hasil suite utama.
+Revisi parameter petik dua saat ini: **PASS: 20 skenario, 156 langkah**, run `2026-10-25T09-11-51-985Z` pada commit tes `9095ef4`. Lint berkas BDD dan typecheck lulus. Run menggunakan PostgreSQL disposable baru dan memasang berkas tes saat ini pada production image teruji dari 23 Oktober; source aplikasi tidak berubah sehingga image aplikasi tidak dibangun ulang. Semua container/network uji dibersihkan setelah eksekusi. Manifest, JSON, dan HTML tersedia di `artifacts/bdd/2026-10-25T09-11-51-985Z/`. Dry-run mengenali seluruh 20 skenario/156 langkah tanpa step undefined. Kontrol negatif dengan diagnostic petik dua yang sengaja salah menghasilkan exit 1 pada assertion, membuktikan nilai parameter dipakai; laporan kontrol `negative-quoted-value-1792919398775676000` merupakan kegagalan yang diharapkan, bukan hasil suite utama.
 
 Bukti berikut berasal dari **revisi sebelumnya**, bukan feature berbahasa Inggris; catatan run 23 Oktober awalnya dibuat untuk [issue #82](https://github.com/AgilePemdigi-2026/sage/issues/82):
 
@@ -23,14 +23,15 @@ Bukti berikut berasal dari **revisi sebelumnya**, bukan feature berbahasa Inggri
 
 Laporan historis tersimpan di `artifacts/bdd/<run-id>/` dan direktori itu diabaikan Git. Angka dan status di atas tidak berlaku untuk revisi sekarang.
 
-## Gaya parameter petik dua sesuai SRS
+## Gaya parameter petik dua (Behat/Mink)
 
-Langkah memakai pola konkret seperti lampiran B.7: URL, label kontrol, pesan, nilai input, status, dan kode error yang menjadi parameter ditulis dalam petik dua. Kalimat Gherkin tetap berbahasa Inggris; teks UI di dalam petik dua mengikuti aplikasi.
+Langkah memakai pola Behat/Mink berbahasa Inggris dengan parameter berpetik dua (`"..."`) dan label semantik berbahasa Inggris (bukan teks antarmuka Indonesia yang di-hardcode). Pemetaan ke label lokal dilakukan di step definition (`tests/bdd/steps/browser.steps.ts`).
 
 ```gherkin
 Given I am on "/"
-When I press "Hubungkan GitHub"
-Then I should see "Masuk dengan GitHub"
+When I press "Sign in"
+Then I should be on "/login"
+And I should see "Sign in with GitHub"
 ```
 
 Parameter diikat dengan Cucumber Expression `{string}` dan benar-benar dipakai untuk navigasi, interaksi, atau assertion. Contohnya `I fill in {string} with {string}` menerima label field serta nilainya; nilai kosong ditulis `""`. `{string}` sudah mencakup petik pembungkus, sehingga step definition tidak menambahkan petik lagi di sekitar placeholder. URL browser dibatasi ke path lokal pada origin tes. Alias fixture yang ditulis dalam petik dua tetap merupakan alias, bukan nama repository GitHub nyata. Seluruh kalimat langkah tidak dibungkus petik; DataTable source tetap memakai format tabel dan byte fixture aslinya.
@@ -65,22 +66,22 @@ Judul berikut diterjemahkan ke bahasa Inggris dari B.7 pada SRS. Nomor PDF meruj
 
 | SRS | English translation of original scenario | PDF page | Related SAGE-FR IDs | Executable mapping and coverage |
 | --- | --- | --- | --- | --- |
-| B.7.1 — Connect GitHub Account | Successfully connect a GitHub account | 76–77 | GH-01, GH-02, GH-03, GH-04, GH-07 | **NOT_COVERED.** No test follows successful authorization to the repositories page. A controlled denial does not cover success. |
-| B.7.1 — Connect GitHub Account | The developer is not signed in to GitHub | 77 | GH-01, GH-02, GH-03, GH-09, GH-10 | **NOT_COVERED.** The local workspace session guard is an APP/NFR check, not GitHub sign-in or provider authentication. |
-| B.7.1 — Connect GitHub Account | The developer denies GitHub access permission | 77 | GH-01, GH-02, GH-03, GH-08, GH-10 | **PARTIAL.** github.feature checks a synthetic denial callback, safe feedback, and retry; it does not contact GitHub. |
-| B.7.1 — Connect GitHub Account | GitHub authentication fails | 77 | GH-01, GH-02, GH-03, GH-09, GH-10 | **NOT_COVERED.** No provider credential failure is tested. The unauthenticated workspace check must not be treated as GH-09. |
-| B.7.2 — Select a Repository | Successfully select a repository and branch without a commit | 77–78 | REP-01, REP-03, REP-04, REP-05, REP-06, REP-07, REP-08, REP-09 | **PARTIAL.** repository.feature checks an empty commit falling back to the branch full SHA using controlled APIs. It stops at target validation and does not start analysis. |
-| B.7.2 — Select a Repository | Successfully select a repository with a specific commit | 78 | REP-01, REP-03, REP-04, REP-05, REP-06, REP-07, REP-09 | **PARTIAL.** repository.feature checks a controlled full-SHA validation request. This adapts the SRS short-SHA example to the current APP-04 contract and does not start analysis. |
-| B.7.2 — Select a Repository | The repository is not found | 78 | REP-02, REP-13 | **PARTIAL.** repository.feature checks an empty search result against a controlled loaded list, not a live repository provider. |
-| B.7.3 — Analyze a Repository | Repository analysis completes successfully | 78 | REP-10, REP-11, REP-12, ANA-01–ANA-11, ANA-14, ANA-15 | **PARTIAL.** Source adapter/policy scenarios and a trusted-handler runner scenario cover selected domain contracts. No test proves the full progress UI, graph/documents, or published product result. |
-| B.7.3 — Analyze a Repository | Some source code uses an unsupported language | 79 | ANA-03, ANA-12, ANA-13, ANA-14 | **PARTIAL.** source.feature includes an unsupported Ruby file and checks classification/exclusion plus supported-source analysis. It does not verify the complete limitation message and result action in the analysis UI. |
-| B.7.3 — Analyze a Repository | Analysis fails | 79 | REP-12, ANA-11, ANA-14 | **PARTIAL.** runner.feature injects a trusted handler failure and checks the runner state. It does not verify the canonical Failed screen, error message, or retry action. |
+| B.7.1: Connect GitHub Account | Successfully connect a GitHub account | 76–77 | GH-01, GH-02, GH-03, GH-04, GH-07 | **NOT_COVERED.** No test follows successful authorization to the repositories page. A controlled denial does not cover success. |
+| B.7.1: Connect GitHub Account | The developer is not signed in to GitHub | 77 | GH-01, GH-02, GH-03, GH-09, GH-10 | **NOT_COVERED.** The local workspace session guard is an APP/NFR check, not GitHub sign-in or provider authentication. |
+| B.7.1: Connect GitHub Account | The developer denies GitHub access permission | 77 | GH-01, GH-02, GH-03, GH-08, GH-10 | **PARTIAL.** github.feature checks a synthetic denial callback, safe feedback, and retry; it does not contact GitHub. |
+| B.7.1: Connect GitHub Account | GitHub authentication fails | 77 | GH-01, GH-02, GH-03, GH-09, GH-10 | **NOT_COVERED.** No provider credential failure is tested. The unauthenticated workspace check must not be treated as GH-09. |
+| B.7.2: Select a Repository | Successfully select a repository and branch without a commit | 77–78 | REP-01, REP-03, REP-04, REP-05, REP-06, REP-07, REP-08, REP-09 | **PARTIAL.** repository.feature checks an empty commit falling back to the branch full SHA using controlled APIs. It stops at target validation and does not start analysis. |
+| B.7.2: Select a Repository | Successfully select a repository with a specific commit | 78 | REP-01, REP-03, REP-04, REP-05, REP-06, REP-07, REP-09 | **PARTIAL.** repository.feature checks a controlled full-SHA validation request. This adapts the SRS short-SHA example to the current APP-04 contract and does not start analysis. |
+| B.7.2: Select a Repository | The repository is not found | 78 | REP-02, REP-13 | **PARTIAL.** repository.feature checks an empty search result against a controlled loaded list, not a live repository provider. |
+| B.7.3: Analyze a Repository | Repository analysis completes successfully | 78 | REP-10, REP-11, REP-12, ANA-01–ANA-11, ANA-14, ANA-15 | **PARTIAL.** Source adapter/policy scenarios and a trusted-handler runner scenario cover selected domain contracts. No test proves the full progress UI, graph/documents, or published product result. |
+| B.7.3: Analyze a Repository | Some source code uses an unsupported language | 79 | ANA-03, ANA-12, ANA-13, ANA-14 | **PARTIAL.** source.feature includes an unsupported Ruby file and checks classification/exclusion plus supported-source analysis. It does not verify the complete limitation message and result action in the analysis UI. |
+| B.7.3: Analyze a Repository | Analysis fails | 79 | REP-12, ANA-11, ANA-14 | **PARTIAL.** runner.feature injects a trusted handler failure and checks the runner state. It does not verify the canonical Failed screen, error message, or retry action. |
 
 ## Skenario feature yang dapat dijalankan
 
 Judul pada kolom pertama adalah nama skenario aktual pada revisi saat ini. Status di sini menjelaskan hubungan ruang lingkup tes dengan SRS; status ini bukan hasil run.
 
-### Browser terkendali — 10 skenario
+### Browser terkendali: 10 skenario
 
 | File | Scenario title in feature file | SRS or local label | Coverage relation | Boundary |
 | --- | --- | --- | --- | --- |
@@ -95,20 +96,20 @@ Judul pada kolom pertama adalah nama skenario aktual pada revisi saat ini. Statu
 | [repository.feature](../../tests/bdd/features/repository.feature) | <code>[Supporting check \| SRS 4.1 / 5.3 \| SAGE-FR-GH-06 Repository Access Restriction] Switching accounts isolates the visible repositories</code> | Supporting check; SRS 4.1/5.3; GH-06 | LOCAL SUPPORT | Synthetic sessions; does not prove live GitHub authorization. |
 | [ui.feature](../../tests/bdd/features/ui.feature) | <code>[Supporting check \| APP-01 / NFR-05 \| SRS 5.3] An unauthenticated user is redirected away from the workspace</code> | Supporting check; APP-01, NFR-05; SRS 5.3 | LOCAL APP/NFR | Local workspace session guard, not GitHub login or GH-09. |
 
-### Domain dan database — 10 skenario
+### Domain dan database: 10 skenario
 
 | File | Scenario title in feature file | SRS or local label | Coverage relation | Boundary |
 | --- | --- | --- | --- | --- |
-| [source.feature](../../tests/bdd/features/source.feature) | <code>[SAGE-FR-ANA-04] Supported Source Code Analysis; [SAGE-FR-ANA-05] Common Code Model Generation — Supporting SRS B.7.3: mixed-language adapter subset</code> | Supporting B.7.3 success; ANA-04, ANA-05 | PARTIAL | Checks JavaScript/PHP declarations from a snapshot, not all stages or pipeline outputs. |
-| [source.feature](../../tests/bdd/features/source.feature) | <code>[SAGE-FR-ANA-03] Language and Project Structure Detection — Supporting SRS B.7.3: source-policy exclusions only</code> | Supporting B.7.3; ANA-03 | LOCAL SUPPORT | Checks exclusion reasons for generated files/metadata/dependencies, not unsupported-language UX. |
-| [source.feature](../../tests/bdd/features/source.feature) | <code>Supporting SRS B.7.3 — Some source code uses an unsupported language (domain subset) — [SAGE-FR-ANA-13] Partial Analysis Continuation; syntax-invalid sibling is supporting local robustness coverage</code> | B.7.3 unsupported-language; ANA-13 | PARTIAL | Ruby fixture checks classification/exclusion and supported-source analysis. Syntax-invalid sibling is local robustness; limitation UI is not tested. |
-| [source.feature](../../tests/bdd/features/source.feature) | <code>[NFR-04] Original source remains unchanged and target code is not executed — supporting local source-safety check: Composer hook non-execution</code> | Local NFR-04 | LOCAL APP/NFR | Checks Composer canary non-creation; not SAGE-FR-ANA-12. |
-| [queue.feature](../../tests/bdd/features/queue.feature) | <code>[SAGE-FR-REP-11] Analysis Initialization — Supporting local queue checks: global slot and FIFO owner isolation (snapshot retrieval and pipeline startup are not covered)</code> | REP-11; APP-03, NFR-05 | LOCAL SUPPORT | Checks slot/FIFO and owner scope in disposable PostgreSQL; no snapshot retrieval or pipeline start. |
-| [queue.feature](../../tests/bdd/features/queue.feature) | <code>[SAGE-FR-REP-11] Analysis Initialization — Supporting local queue checks: idempotent submission preserves the immutable full SHA and owner scope (snapshot retrieval and pipeline startup are not covered)</code> | REP-11; APP-04, NFR-05 | LOCAL SUPPORT | Checks queue replay/idempotency, not B.7.2 repository selection or pipeline acceptance. |
-| [queue.feature](../../tests/bdd/features/queue.feature) | <code>[SAGE-FR-REP-11] Analysis Initialization — Supporting local queue checks: expired-lease recovery and slot ownership (snapshot retrieval and pipeline startup are not covered)</code> | REP-11; APP-03, NFR-05 | LOCAL SUPPORT | Checks lease/slot state in disposable PostgreSQL; no snapshot retrieval or pipeline start. |
-| [runner.feature](../../tests/bdd/features/runner.feature) | <code>Supporting SRS B.7.3 — Repository analysis completes successfully: stage persistence only — [SAGE-FR-ANA-11] Analysis Progress Update</code> | Supporting B.7.3 success; ANA-11 | PARTIAL | Persists nine trusted handlers in sequence; publishes no graph, document, or terminal product result. |
-| [runner.feature](../../tests/bdd/features/runner.feature) | <code>Supporting SRS B.7.3 — Analysis fails (trusted-handler subset) — [SAGE-FR-ANA-11] Analysis Progress Update</code> | Supporting B.7.3 failure; ANA-11 | PARTIAL | Checks an injected handler failure and pending downstream stages, not the Failed UI or retry action. |
-| [runner.feature](../../tests/bdd/features/runner.feature) | <code>[SAGE-FR-ANA-11] Analysis Progress Update — Supporting local runner lease guard: an expired claim prevents stage execution</code> | Local runner lease guard; ANA-11 | LOCAL SUPPORT | Checks stale runner does not invoke a handler or touch the slot after recovery. |
+| [source.feature](../../tests/bdd/features/source.feature) | <code>[SAGE-FR-ANA-04] Supported Source Code Analysis; [SAGE-FR-ANA-05] Common Code Model Generation: Supporting SRS B.7.3: mixed-language adapter subset</code> | Supporting B.7.3 success; ANA-04, ANA-05 | PARTIAL | Checks JavaScript/PHP declarations from a snapshot, not all stages or pipeline outputs. |
+| [source.feature](../../tests/bdd/features/source.feature) | <code>[SAGE-FR-ANA-03] Language and Project Structure Detection: Supporting SRS B.7.3: source-policy exclusions only</code> | Supporting B.7.3; ANA-03 | LOCAL SUPPORT | Checks exclusion reasons for generated files/metadata/dependencies, not unsupported-language UX. |
+| [source.feature](../../tests/bdd/features/source.feature) | <code>Supporting SRS B.7.3: Some source code uses an unsupported language (domain subset): [SAGE-FR-ANA-13] Partial Analysis Continuation; syntax-invalid sibling is supporting local robustness coverage</code> | B.7.3 unsupported-language; ANA-13 | PARTIAL | Ruby fixture checks classification/exclusion and supported-source analysis. Syntax-invalid sibling is local robustness; limitation UI is not tested. |
+| [source.feature](../../tests/bdd/features/source.feature) | <code>[NFR-04] Original source remains unchanged and target code is not executed: supporting local source-safety check: Composer hook non-execution</code> | Local NFR-04 | LOCAL APP/NFR | Checks Composer canary non-creation; not SAGE-FR-ANA-12. |
+| [queue.feature](../../tests/bdd/features/queue.feature) | <code>[SAGE-FR-REP-11] Analysis Initialization: Supporting local queue checks: global slot and FIFO owner isolation (snapshot retrieval and pipeline startup are not covered)</code> | REP-11; APP-03, NFR-05 | LOCAL SUPPORT | Checks slot/FIFO and owner scope in disposable PostgreSQL; no snapshot retrieval or pipeline start. |
+| [queue.feature](../../tests/bdd/features/queue.feature) | <code>[SAGE-FR-REP-11] Analysis Initialization: Supporting local queue checks: idempotent submission preserves the immutable full SHA and owner scope (snapshot retrieval and pipeline startup are not covered)</code> | REP-11; APP-04, NFR-05 | LOCAL SUPPORT | Checks queue replay/idempotency, not B.7.2 repository selection or pipeline acceptance. |
+| [queue.feature](../../tests/bdd/features/queue.feature) | <code>[SAGE-FR-REP-11] Analysis Initialization: Supporting local queue checks: expired-lease recovery and slot ownership (snapshot retrieval and pipeline startup are not covered)</code> | REP-11; APP-03, NFR-05 | LOCAL SUPPORT | Checks lease/slot state in disposable PostgreSQL; no snapshot retrieval or pipeline start. |
+| [runner.feature](../../tests/bdd/features/runner.feature) | <code>Supporting SRS B.7.3: Repository analysis completes successfully: stage persistence only: [SAGE-FR-ANA-11] Analysis Progress Update</code> | Supporting B.7.3 success; ANA-11 | PARTIAL | Persists nine trusted handlers in sequence; publishes no graph, document, or terminal product result. |
+| [runner.feature](../../tests/bdd/features/runner.feature) | <code>Supporting SRS B.7.3: Analysis fails (trusted-handler subset): [SAGE-FR-ANA-11] Analysis Progress Update</code> | Supporting B.7.3 failure; ANA-11 | PARTIAL | Checks an injected handler failure and pending downstream stages, not the Failed UI or retry action. |
+| [runner.feature](../../tests/bdd/features/runner.feature) | <code>[SAGE-FR-ANA-11] Analysis Progress Update: Supporting local runner lease guard: an expired claim prevents stage execution</code> | Local runner lease guard; ANA-11 | LOCAL SUPPORT | Checks stale runner does not invoke a handler or touch the slot after recovery. |
 
 ## Tag dan traceability
 
