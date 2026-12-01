@@ -32,10 +32,16 @@ export function createCleanupWorker(options: { db: PrismaClient; storageRoot: st
         }
         await finishCleanupStorageFolders(options.storageRoot, removed, controller.signal);
         controller.signal.throwIfAborted();
-        await completeCleanupJob(options.db, claim, removed);
+        const completed = await completeCleanupJob(options.db, claim, removed);
+        if (!completed && !controller.signal.aborted) {
+          try { await failCleanupJob(options.db, claim); }
+          catch { console.error(JSON.stringify({ event: "analysis_cleanup_fail_record_failed" })); }
+          console.error(JSON.stringify({ event: "analysis_cleanup_incomplete", code: "CLEANUP_FAILED" }));
+        }
       } catch {
         if (!controller.signal.aborted) {
-          await failCleanupJob(options.db, claim);
+          try { await failCleanupJob(options.db, claim); }
+          catch { console.error(JSON.stringify({ event: "analysis_cleanup_fail_record_failed" })); }
           console.error(JSON.stringify({ event: "analysis_cleanup_failed", code: "CLEANUP_FAILED" }));
         }
       } finally {

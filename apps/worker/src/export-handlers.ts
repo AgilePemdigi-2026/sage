@@ -171,7 +171,13 @@ export function createExportWorker(options: { db: PrismaClient; storageRoot: str
         if (publishedFile && !completionAttempted) {
           await rm(publishedFile.folder, { recursive: true, force: true });
         }
-        if (parentSignal?.aborted) return;
+        if (parentSignal?.aborted) {
+          if (!completionAttempted) {
+            try { await failExportJob(options.db, claim, "WORKER_INTERRUPTED"); }
+            catch { console.error(JSON.stringify({ event: "export_interrupt_release_failed" })); }
+          }
+          return;
+        }
         if (publishedFile && completionAttempted) {
           // Once completion reaches PostgreSQL a transport error can make commit outcome unknown.
           // Leave the private orphan for later cleanup rather than risk deleting a READY file.
@@ -180,7 +186,8 @@ export function createExportWorker(options: { db: PrismaClient; storageRoot: str
           ? cause.message
           : null;
         const errorCode = cause instanceof ExportProcessingError || cause instanceof MarkdownExportTooLargeError ? cause.code : pdfError ?? "EXPORT_FAILED";
-        await failExportJob(options.db, claim, errorCode);
+        try { await failExportJob(options.db, claim, errorCode); }
+        catch { console.error(JSON.stringify({ event: "export_failure_record_failed", code: errorCode })); }
       } finally {
         clearInterval(heartbeat);
         parentSignal?.removeEventListener("abort", abortFromParent);
