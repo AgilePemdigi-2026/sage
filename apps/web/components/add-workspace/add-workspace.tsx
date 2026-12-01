@@ -501,7 +501,12 @@ function ExportPanel({ model, modelHash, overlay, analysisId, accountKey }: { mo
       }
       const blob = await response.blob();
       if (controller.signal.aborted) return;
-      const sessionResponse = await fetch("/api/auth/session", { credentials: "same-origin", cache: "no-store", signal: controller.signal });
+      const sessionResponse = await fetch("/api/auth/session", {
+        headers: { "X-SAGE-Account": accountKey },
+        credentials: "same-origin",
+        cache: "no-store",
+        signal: controller.signal,
+      });
       const sessionBody = sessionResponse.ok ? await sessionResponse.json().catch(() => null) as { data?: { accountKey?: string } } | null : null;
       if (controller.signal.aborted) return;
       if (!sessionResponse.ok || sessionBody?.data?.accountKey !== accountKey) {
