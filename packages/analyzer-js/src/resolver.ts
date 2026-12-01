@@ -94,16 +94,28 @@ function byteMap(source: string): Uint32Array {
   }
   return offsets;
 }
+const resolverLineStarts = new WeakMap<Uint8Array, number[]>();
+function resolverPositionAt(bytes: Uint8Array, offset: number): { line: number; column: number } {
+  let starts = resolverLineStarts.get(bytes);
+  if (!starts) {
+    starts = [0];
+    for (let index = 0; index < bytes.length; index++) if (bytes[index] === 0x0a) starts.push(index + 1);
+    resolverLineStarts.set(bytes, starts);
+  }
+  let low = 0, high = starts.length;
+  while (low + 1 < high) {
+    const mid = (low + high) >>> 1;
+    if (starts[mid]! <= offset) low = mid;
+    else high = mid;
+  }
+  const linePrefix = UTF8.decode(bytes.subarray(starts[low]!, offset));
+  return { line: low + 1, column: Array.from(linePrefix).length + 1 };
+}
 function span(context: FileContext, offsets: Uint32Array, start: number, end: number, role: EvidenceSpan["role"] = "reference"): EvidenceSpan {
   const startByte = offsets[start]!;
   const endByte = offsets[end]!;
-  const position = (byte: number) => {
-    const prefix = UTF8.decode(context.bytes.subarray(0, byte));
-    const parts = prefix.split("\n");
-    return { line: parts.length, column: Array.from(parts.at(-1) ?? "").length + 1 };
-  };
-  const startPosition = position(startByte);
-  const endPosition = position(endByte);
+  const startPosition = resolverPositionAt(context.bytes, startByte);
+  const endPosition = resolverPositionAt(context.bytes, endByte);
   return {
     filePath: context.path,
     fileSha256: context.fileSha256,
@@ -524,7 +536,7 @@ function localImportedNode(context: FileContext, name: string): SymbolResult {
   return { reason: nodes.length || context.uncertainExports.has(name) || context.uncertainExports.has("*") ? "UNKNOWN_RECEIVER" : "UNSUPPORTED_CONSTRUCT" };
 }
 function bindImport(ccm: CcmV1, source: FileContext, localName: string, importedName: string, node: ts.Node, resolution: ResolvedModule | null, targetContext: FileContext | null, contexts: Map<string, FileContext>): void {
-  const offsets = byteMap(source.source);
+  const offsets = source.offsets;
   const evidence = span(source, offsets, node.getStart(source.sourceFile), node.end);
   let result: SymbolResult;
   if (!resolution?.file) result = { reason: resolution?.reason ?? "UNSUPPORTED_CONSTRUCT" };

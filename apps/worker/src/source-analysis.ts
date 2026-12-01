@@ -178,7 +178,7 @@ function exclusionReason(
 ): SourceExclusionReason | null {
   const lowerPath = path.toLowerCase();
   if (lowerPath === ".gitmodules") return "SUBMODULE_METADATA";
-  if (path.split("/").some((segment) => [".git", "node_modules", "vendor", "dist", "build", "coverage", ".next"].includes(segment.toLowerCase()))) {
+  if (path.split("/").some((segment) => [".git", "node_modules", "vendor", "dist", "build", "coverage", ".next", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".tox"].includes(segment.toLowerCase()))) {
     return "EXCLUDED_DIRECTORY";
   }
   if (lowerPath.endsWith(".map")) return "SOURCE_MAP";

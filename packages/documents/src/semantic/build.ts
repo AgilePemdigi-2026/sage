@@ -18,7 +18,9 @@ export function buildSemanticModel(input: SemanticInput): SemanticModel {
   const laravel = extractLaravel(input);
   const nodeHttp = extractNodeHttp(input);
   const pythonFastApi = extractPythonFastApi(input);
-  const sqlAccess = extractSqlAccess(input, dataArtifacts.nodes, [...next.nodes, ...laravel.nodes, ...nodeHttp.nodes, ...pythonFastApi.nodes]);
+  const frameworkNodes = [...next.nodes, ...laravel.nodes, ...nodeHttp.nodes, ...pythonFastApi.nodes];
+  const unifiedStores = uniqueById([...dataArtifacts.nodes, ...frameworkNodes.filter(node => node.kind === "store")]);
+  const sqlAccess = extractSqlAccess(input, unifiedStores, frameworkNodes);
   const dockerCompose = extractDockerCompose(input);
   const fragments = [next, laravel, nodeHttp, pythonFastApi, dataArtifacts, sqlAccess, dockerCompose];
   fragments.forEach((fragment, index) => {
@@ -28,9 +30,29 @@ export function buildSemanticModel(input: SemanticInput): SemanticModel {
       return { ...edge, explanation: { ...explanation, rule: `${extractor}:${explanation.kind}` } };
     });
   });
-  const nodes = uniqueById(fragments.flatMap(fragment => fragment.nodes));
-  const edges = uniqueById(fragments.flatMap(fragment => fragment.edges)).map(edge => ({ ...edge, explanation: edge.explanation ?? explainExtractedEdge(edge) }));
-  const features = mergeFeatures(fragments.flatMap(fragment => fragment.features));
+  const clip = (value: string, max: number) => value.length <= max ? value : value.slice(0, max).trimEnd() || value.slice(0, max);
+  const nodes = uniqueById(fragments.flatMap(fragment => fragment.nodes)).map(node => ({
+    ...node,
+    label: clip(node.label, 240),
+    reason: clip(node.reason, 1000),
+    ...(node.dataIdentity ? {
+      dataIdentity: {
+        ...node.dataIdentity,
+        schema: node.dataIdentity.schema === null ? null : clip(node.dataIdentity.schema, 256),
+        name: clip(node.dataIdentity.name, 256),
+      },
+    } : {}),
+  }));
+  const edges = uniqueById(fragments.flatMap(fragment => fragment.edges)).map(edge => ({
+    ...edge,
+    label: clip(edge.label, 240),
+    reason: clip(edge.reason, 1000),
+    explanation: edge.explanation ?? explainExtractedEdge(edge),
+  }));
+  const features = mergeFeatures(fragments.flatMap(fragment => fragment.features)).map(feature => ({
+    ...feature,
+    label: clip(feature.label, 240),
+  }));
   // An empty model is not evidence that an application has no flows.
   if (features.length === 0) {
     const firstSource = input.ccm.files.map(file => file.path).filter(path => path in input.sources && /\.[cm]?[jt]sx?$|\.(?:php|py|sql|json|ya?ml)$/u.test(path)).sort()[0];

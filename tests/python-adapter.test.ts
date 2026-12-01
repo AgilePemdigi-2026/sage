@@ -99,10 +99,10 @@ test("multiline from-import openers preserve module evidence and do not invalida
   const result = analyzePythonSources({ snapshot, sources });
   assert.ok(result.ccm, JSON.stringify(result.diagnostics));
   assert.equal(validateCcm(result.ccm, sources).ok, true);
-  const local = result.ccm.nodes.find(node => node.kind === "Module" && node.filePath === "app/models.py");
-  const external = result.ccm.nodes.find(node => node.kind === "UnresolvedReference" && node.name === "external.helpers");
-  assert.ok(local && external);
-  assert.ok(result.ccm.edges.some(edge => edge.kind === "IMPORTS" && edge.targetId === local.id && edge.resolution === "Exact" && edge.evidence[0]?.startLine === 1));
+  const itemClass = result.ccm.nodes.find(node => node.kind === "Class" && node.filePath === "app/models.py" && node.name === "Item");
+  const external = result.ccm.nodes.find(node => node.kind === "UnresolvedReference" && node.name === "helper" && node.attributes.importModule === "external.helpers");
+  assert.ok(itemClass && external);
+  assert.ok(result.ccm.edges.some(edge => edge.kind === "IMPORTS" && edge.targetId === itemClass.id && edge.resolution === "Exact" && edge.evidence[0]?.startLine === 1));
   assert.ok(result.ccm.edges.some(edge => edge.kind === "IMPORTS" && edge.targetId === external.id && edge.resolution === "Unresolved" && edge.evidence[0]?.startLine === 4));
   assert.equal(result.ccm.nodes.find(node => node.name === "list_items")?.attributes.routePath, "/items");
 });

@@ -106,8 +106,8 @@ export function isSemanticModel(value: unknown, context: SemanticValidationConte
       const fields = dataArray(candidate.dataFields, 100);
       if (candidate.kind !== "store" || !fields || fields.some(field => !exact(field,
         ["name", "type", "multiplicity", "evidence", ...(Object.prototype.hasOwnProperty.call(field ?? {}, "targetNodeId") ? ["targetNodeId"] : [])]) ||
-        typeof field.name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,299}$/u.test(field.name) ||
-        typeof field.type !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,299}$/u.test(field.type) ||
+        typeof field.name !== "string" || !nonblank(field.name) || field.name.length > 300 || /[\p{Cc}\p{Cf}]/u.test(field.name) ||
+        typeof field.type !== "string" || !nonblank(field.type) || field.type.length > 300 || /[\p{Cc}\p{Cf}]/u.test(field.type) ||
         !["1", "0..1", "0..*"].includes(String(field.multiplicity)) ||
         (field.targetNodeId !== undefined && typeof field.targetNodeId !== "string") ||
         !validEvidence(field.evidence, context))) return false;

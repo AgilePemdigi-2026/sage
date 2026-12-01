@@ -78,10 +78,26 @@ function safePath(path: string): boolean {
     path.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 }
 
+const lineStartsCache = new WeakMap<Uint8Array, number[]>();
+function lineStartsFor(bytes: Uint8Array): number[] {
+  const cached = lineStartsCache.get(bytes);
+  if (cached) return cached;
+  const starts = [0];
+  for (let index = 0; index < bytes.length; index++) if (bytes[index] === 0x0a) starts.push(index + 1);
+  lineStartsCache.set(bytes, starts);
+  return starts;
+}
+
 function positionAt(bytes: Uint8Array, offset: number): { line: number; column: number } {
-  const prefix = UTF8.decode(bytes.subarray(0, offset));
-  const lines = prefix.split("\n");
-  return { line: lines.length, column: Array.from(lines.at(-1) ?? "").length + 1 };
+  const starts = lineStartsFor(bytes);
+  let low = 0, high = starts.length;
+  while (low + 1 < high) {
+    const mid = (low + high) >>> 1;
+    if (starts[mid]! <= offset) low = mid;
+    else high = mid;
+  }
+  const linePrefix = UTF8.decode(bytes.subarray(starts[low]!, offset));
+  return { line: low + 1, column: Array.from(linePrefix).length + 1 };
 }
 
 function byteOffset(source: string, utf16Offset: number): number {
