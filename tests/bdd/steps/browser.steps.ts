@@ -31,6 +31,29 @@ type ApiControl = {
   pageErrors: number;
 };
 
+const UI_TEXT_MAP: Record<string, string> = {
+  "Sign in": "Masuk",
+  "Sign in with GitHub": "Masuk dengan GitHub",
+  "GitHub access request was cancelled. You can start signing in again anytime.": "Permintaan akses GitHub dibatalkan. Kamu bisa memulai login lagi kapan saja.",
+  "Please sign in first to open Workspace.": "Masuk dulu untuk membuka Workspace.",
+  "Private · authorized": "Private · berizin",
+  "Search loaded App repositories": "Cari pada repository App yang sudah dimuat",
+  "No matching results on the loaded page.": "Tidak ada hasil pencarian pada halaman yang dimuat.",
+  "Commit (optional)": "Commit (opsional)",
+  "Validate target": "Periksa target",
+  "Branches from GitHub could not be loaded. Please try again.": "Branch dari GitHub belum dapat dimuat. Coba lagi.",
+  "Reload branches": "Muat ulang branch",
+  "Target could not be validated. Please try again.": "Target belum dapat divalidasi. Coba lagi.",
+  "Target validated": "Target tervalidasi",
+  "Public repository list is temporarily unavailable. Please try again.": "Daftar repository public belum tersedia. Coba lagi.",
+  "Try again": "Coba lagi",
+  "This repository has no branches yet. Add a commit on GitHub before selecting a target.": "Repository ini belum memiliki branch. Tambahkan commit di GitHub sebelum memilih target.",
+};
+
+function resolveUiLabel(label: string): string {
+  return UI_TEXT_MAP[label] ?? label;
+}
+
 const FULL_SHA = "4e2c15d5c357d8a451bd99d4544f111353dcad80";
 const apiControls = new WeakMap<SageWorld, ApiControl>();
 
@@ -285,24 +308,27 @@ When("I open {string}", async function (this: SageWorld, path: string) {
 });
 
 When("I press {string}", async function (this: SageWorld, label: string) {
-  await clickLocalAction(this, label);
+  await clickLocalAction(this, resolveUiLabel(label));
 });
 
 When("I fill in {string} with {string}", async function (this: SageWorld, label: string, value: string) {
-  const field = this.requirePage().getByLabel(label, { exact: true });
+  const uiLabel = resolveUiLabel(label);
+  const field = this.requirePage().getByLabel(uiLabel, { exact: true });
   await field.fill(value);
   assert.equal(await field.inputValue(), value, `Field ${JSON.stringify(label)} did not retain its input.`);
 });
 
 When("I select {string} from {string}", async function (this: SageWorld, value: string, label: string) {
-  const field = this.requirePage().getByLabel(label, { exact: true });
+  const uiLabel = resolveUiLabel(label);
+  const field = this.requirePage().getByLabel(uiLabel, { exact: true });
   await field.selectOption(value);
   assert.equal(await field.inputValue(), value, `Field ${JSON.stringify(label)} did not select ${JSON.stringify(value)}.`);
 });
 
 Then("I should see {string}", async function (this: SageWorld, text: string) {
   assert.notEqual(text, "", "The expected visible text cannot be empty.");
-  await this.requirePage().waitForFunction(expected => document.body?.innerText.includes(expected), text);
+  const expectedText = resolveUiLabel(text);
+  await this.requirePage().waitForFunction(expected => document.body?.innerText.includes(expected), expectedText);
 });
 
 Then("I should be on {string}", async function (this: SageWorld, path: string) {
@@ -415,13 +441,13 @@ Then("the public repository list recovered after its retry", function (this: Sag
 });
 
 Then("the button {string} is disabled", async function (this: SageWorld, label: string) {
-  const button = this.requirePage().getByRole("button", { name: label, exact: true });
+  const button = this.requirePage().getByRole("button", { name: resolveUiLabel(label), exact: true });
   assert.equal(await button.count(), 1);
   assert.equal(await button.isDisabled(), true);
 });
 
 Then("the button {string} is enabled", async function (this: SageWorld, label: string) {
-  const button = this.requirePage().getByRole("button", { name: label, exact: true });
+  const button = this.requirePage().getByRole("button", { name: resolveUiLabel(label), exact: true });
   assert.equal(await button.count(), 1);
   assert.equal(await button.isEnabled(), true);
 });

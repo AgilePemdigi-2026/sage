@@ -1,7 +1,9 @@
 # language: en
 @semantic @source_contract
-Feature: Source-backed feature flows and knowledge graph
-  These scenarios verify deterministic source contracts, not browser or live provider acceptance.
+Feature: Source-backed feature flows and semantic knowledge graph
+  As a software architect
+  I want deterministic semantic extraction from source fixtures with immutable evidence
+  So that architectural diagrams and display corrections never fabricate unsupported flows
 
   Scenario: A Next.js action has a source-backed endpoint and decision
     Given the semantic source fixture "nextjs"

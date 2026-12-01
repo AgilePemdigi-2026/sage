@@ -53,26 +53,66 @@ When("I open the completed analysis results", async function (this: SrsWorld) {
   await f.page.goto(`${f.base}/analyses/${f.analysisId}`);
   await f.page.getByRole("link", { name: "Buka Code Knowledge", exact: true }).waitFor();
 });
-When("I follow the link {string}", async function (this: SrsWorld, label: string) {
+const SPRINT2_UI_LABELS: Record<string, string> = {
+  "Open documentation": "Buka dokumentasi",
+  "Open knowledge graph": "Buka knowledge graph",
+  "Open Code Knowledge": "Buka Code Knowledge",
+  "Open TOGAF ADD": "Buka TOGAF ADD",
+  "Source code structure": "Struktur source code",
+  "AST Details": "Detail AST",
+  "Search nodes": "Cari node",
+  "Select focus node": "Pilih node fokus",
+  "Reset filters": "Atur ulang filter",
+  "No nodes match the selected query and node types.": "Tidak ada node yang sesuai dengan kueri dan jenis node yang dipilih.",
+  "Export PDF": "Ekspor PDF",
+  "Export Markdown": "Ekspor Markdown",
+  "Retry PDF export": "Coba ekspor PDF lagi",
+  "History": "Riwayat",
+  "Open": "Buka",
+  "Select repository": "Pilih repository",
+  "No analysis history yet": "Belum ada riwayat analisis",
+};
+
+function resolveSprint2Label(label: string): string {
+  const dynamicEmpty = label.match(/^No results for “(.+)”$/u);
+  if (dynamicEmpty) return `Tidak ada hasil untuk “${dynamicEmpty[1]}”`;
+  return SPRINT2_UI_LABELS[label] ?? label;
+}
+
+When("I follow {string}", async function (this: SrsWorld, label: string) {
+  const uiLabel = resolveSprint2Label(label);
   const page = current(this).page;
-  const scope = label === "Riwayat" ? page.getByRole("navigation", { name: "Navigasi utama" }) : page;
-  await scope.getByRole("link", { name: label, exact: true }).click();
+  const scope = uiLabel === "Riwayat" ? page.getByRole("navigation", { name: "Navigasi utama" }) : page;
+  await scope.getByRole("link", { name: uiLabel, exact: true }).click();
 });
-When("I press the button {string}", async function (this: SrsWorld, label: string) {
-  const f = current(this);
-  if (this.pendingFault) {
-    assert.equal(label, "Ekspor PDF");
+When("I follow the link {string}", async function (this: SrsWorld, label: string) {
+  const uiLabel = resolveSprint2Label(label);
+  const page = current(this).page;
+  const scope = uiLabel === "Riwayat" ? page.getByRole("navigation", { name: "Navigasi utama" }) : page;
+  await scope.getByRole("link", { name: uiLabel, exact: true }).click();
+});
+async function clickSprint2Button(world: SrsWorld, label: string): Promise<void> {
+  const uiLabel = resolveSprint2Label(label);
+  const f = current(world);
+  if (world.pendingFault) {
+    assert.equal(uiLabel, "Ekspor PDF");
     const response = f.page.waitForResponse(response => new URL(response.url()).pathname === `/api/analyses/${f.analysisId}/exports` && response.request().method() === "POST");
     try {
-      await f.page.getByRole("button", { name: label, exact: true }).click();
+      await f.page.getByRole("button", { name: uiLabel, exact: true }).click();
       assert.equal((await response).status(), 202);
       await setArchiveFault(f, true);
-      this.pendingFault = false;
+      world.pendingFault = false;
     } finally { pauseFixtureWorker(false); }
-  } else await f.page.getByRole("button", { name: label, exact: true }).click();
+  } else await f.page.getByRole("button", { name: uiLabel, exact: true }).click();
+}
+When("I press {string}", async function (this: SrsWorld, label: string) {
+  await clickSprint2Button(this, label);
+});
+When("I press the button {string}", async function (this: SrsWorld, label: string) {
+  await clickSprint2Button(this, label);
 });
 When("I fill in {string} with {string}", async function (this: SrsWorld, label: string, value: string) {
-  await current(this).page.getByLabel(label, { exact: true }).fill(value);
+  await current(this).page.getByLabel(resolveSprint2Label(label), { exact: true }).fill(value);
 });
 When("I select AST category {string}", async function (this: SrsWorld, kind: string) {
   const page = current(this).page;
@@ -84,7 +124,7 @@ When("I select node {string} from {string}", async function (this: SrsWorld, nam
   const f = current(this);
   const node = f.graph!.ccm.nodes.find(node => node.name === name && node.kind === "Class");
   assert.ok(node, `Fixture must contain Class ${name}`);
-  await f.page.getByLabel(label, { exact: true }).selectOption(node.id);
+  await f.page.getByLabel(resolveSprint2Label(label), { exact: true }).selectOption(node.id);
 });
 When("I open my analysis history", async function (this: SrsWorld) {
   const f = current(this);
@@ -99,11 +139,15 @@ When("I search my analysis history for {string}", async function (this: SrsWorld
   await f.page.getByRole("searchbox").fill(value);
   await response;
 });
+Then("I should see {string}", async function (this: SrsWorld, text: string) {
+  const uiText = resolveSprint2Label(text);
+  await current(this).page.getByText(uiText, { exact: true }).first().waitFor();
+});
 Then("I should see the heading {string}", async function (this: SrsWorld, text: string) {
-  await current(this).page.getByRole("heading", { name: text, exact: true }).waitFor();
+  await current(this).page.getByRole("heading", { name: resolveSprint2Label(text), exact: true }).waitFor();
 });
 Then("I should see the message {string}", async function (this: SrsWorld, text: string) {
-  await current(this).page.getByText(text, { exact: true }).waitFor();
+  await current(this).page.getByText(resolveSprint2Label(text), { exact: true }).waitFor();
 });
 Then("I should see a graph canvas with source nodes and relationships", async function (this: SrsWorld) {
   const f = current(this);
@@ -176,7 +220,7 @@ Then("I should be on the completed analysis detail page", async function (this: 
   await f.page.waitForURL(`${f.base}/analyses/${f.analysisId}`);
 });
 Then("the link {string} should be available", async function (this: SrsWorld, label: string) {
-  await current(this).page.getByRole("link", { name: label, exact: true }).waitFor();
+  await current(this).page.getByRole("link", { name: resolveSprint2Label(label), exact: true }).waitFor();
 });
 Given("the next {string} export will fail", function (this: SrsWorld, format: string) {
   assert.equal(format, "PDF");

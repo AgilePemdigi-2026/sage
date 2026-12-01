@@ -1,9 +1,9 @@
 # language: en
 @sprint2
-Feature: Sprint 2 regression evidence
-  Contract scenarios execute real assertions at controlled boundaries.
-  Database scenarios use migrated disposable PostgreSQL databases.
-  A passed contract does not imply live OAuth or complete browser acceptance.
+Feature: Sprint 2 contract and database regression verification
+  As a maintainer
+  I want automated contract and database regression scenarios across all Sprint 2 modules
+  So that ownership isolation, analyzer accuracy, exports, and cleanup remain verified
 
   @T_GH_01 @contract
   Scenario: GitHub session and logout remain owner scoped
