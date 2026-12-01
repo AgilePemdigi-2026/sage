@@ -1,6 +1,26 @@
-# Screenshot produk
+# Galeri Tampilan Aplikasi SAGE
 
 Gambar berasal dari aplikasi SAGE asli (server standalone produksi) di browser Chromium, bukan mockup desain. Tidak ada retouch.
+
+## Tampilan Utama
+
+### 1. Pilih Repository & Target Commit
+![Halaman Pilih repository](repository.png)
+
+### 2. Progres Analisis 9 Tahap
+![Halaman Progres analisis](progres.png)
+
+### 3. TOGAF Phase C Architecture Definition Document (ADD)
+![Halaman TOGAF ADD](togaf-add.png)
+
+### 4. Review & Koreksi Overlay ADD
+![Panel Review ADD](togaf-add-review.png)
+
+### 5. Code Knowledge Graph & Source Inspector
+![Halaman Code Knowledge](code-knowledge.png)
+
+### 6. Riwayat Analisis
+![Halaman Riwayat analisis](riwayat.png)
 
 ## Data yang dipakai
 

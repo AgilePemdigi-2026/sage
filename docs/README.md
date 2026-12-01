@@ -1,16 +1,15 @@
 # Dokumentasi SAGE
 
-Mulai dari kebutuhanmu. Panduan aktif menjelaskan cara menggunakan dan mengoperasikan aplikasi; planning menjelaskan requirement; arsip menyimpan bukti pada tanggal dan scope pemeriksaannya.
+Indeks terpusat seluruh dokumentasi teknis, panduan operasional, perencanaan, dan arsip bukti pengujian **SAGE**.
 
-| Bagian | Isi |
-| --- | --- |
-| [Project overview](PROJECT_OVERVIEW.md) | Orientasi tujuan, fitur, arsitektur, analyzer, ADD, keamanan, dan panduan untuk AI agent |
-| [Guides](guides/README.md) | Penggunaan, setup lokal, GitHub App, testing, dan troubleshooting |
-| [Reference](reference/README.md) | Arsitektur, analyzer, model data, evidence, API, dan format keluaran |
-| [Operations](operations/README.md) | Deployment, batas resource, backup, dan pemulihan |
-| [Planning](planning/README.md) | SRS mapping, backlog, sprint, keputusan, dan test plan |
-| [Archive](archive/README.md) | Laporan pemeriksaan dan rencana historis menurut topik |
+| Bagian | Deskripsi |
+| :--- | :--- |
+| **[Project Overview](PROJECT_OVERVIEW.md)** | Ringkasan tujuan produk, kapabilitas analyzer, alur TOGAF Phase C ADD, dan batas keamanan. |
+| **[Guides](guides/README.md)** | Panduan penggunaan, setup lokal, konfigurasi GitHub App, pengujian BDD, dan troubleshooting. |
+| **[Reference](reference/README.md)** | Arsitektur sistem, spesifikasi analyzer, analisis semantik, TOGAF ADD, model data, dan kontrak API. |
+| **[Operations](operations/README.md)** | Panduan deployment produksi (Coolify), batas resource, backup, dan pemulihan layanan. |
+| **[Planning](planning/README.md)** | PRD, backlog produk, sprint plan, traceability matrix, dan keputusan arsitektur. |
+| **[Screenshots](assets/screenshots/README.md)** | Galeri tampilan antarmuka aplikasi beserta keterangan setiap layar utama. |
+| **[Archive](archive/README.md)** | Laporan verifikasi dan catatan historis per topik (dibaca bersama tanggal & commit terkait). |
 
-[Evidence terstruktur](evidence/) dan [aset](assets/) tetap berada pada lokasi semula. Halaman pengarah pada lokasi dokumen lama mempertahankan akses dari issue/PR, termasuk tautan heading; gunakan lokasi baru untuk referensi baru. Arsip bukan jaminan status layanan saat ini. Hasil run, tanggal, commit, dan batasnya harus dibaca bersama.
-
-[Kembali ke README produk](../README.md) · [Kontribusi](../CONTRIBUTING.md)
+[Kembali ke README](../README.md) · [Kontribusi](../CONTRIBUTING.md) · [Lisensi MIT](../LICENSE)
