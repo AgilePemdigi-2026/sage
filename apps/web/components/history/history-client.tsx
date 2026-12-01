@@ -87,6 +87,8 @@ export function HistoryClient({ accountKey }: { accountKey: string }) {
     return () => controller.abort();
   }, [query, status, accountKey, reloadKey, data]);
 
+  useEffect(() => () => { data.dispose(); }, [data]);
+
   useEffect(() => {
     return () => {
       setConfirming(current => current?.accountKey === accountKey ? null : current);

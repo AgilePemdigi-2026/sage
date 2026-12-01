@@ -5,8 +5,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { applyAddReviewOverlay, emptyAddReviewOverlay, type AddReviewOverlay } from "@sage/documents/add-overlay";
 import { isAddBaselineModel, type AddBaselineModel, type AddElement, type AddRelationship } from "@sage/documents/baseline-add-model";
-import { createAddMarkdown } from "@sage/documents/baseline-markdown";
-import { createAddLatex } from "@sage/documents/baseline-latex";
 import { addViewFigureNumber, addViewNarratives } from "@sage/documents/baseline-narratives";
 import { coreRelationshipLabel, projectCoreBaselineView } from "@sage/documents/baseline-core-views";
 import { PHASE_C_ADD, PHASE_C_ADD_TOC, logicalSchemaRows, baselineCatalogMappings, phaseCAddContents, includedAddSections, addAnalyzerCoverageNotes, sourceBackedApplicationPortfolio } from "@sage/documents/phase-c-add";
@@ -110,7 +108,7 @@ function TableColumns({ widths }: { widths: number[] }) {
 }
 
 function RelationshipTable({ model, relationships, showAllEvidence = false }: { model: AddBaselineModel; relationships: AddRelationship[]; showAllEvidence?: boolean }) {
-  const allById = new Map(model.elements.map(item => [item.id, item]));
+  const allById = useMemo(() => new Map(model.elements.map(item => [item.id, item])), [model.elements]);
   return <table className={styles.relationshipTable}><TableColumns widths={[18, 25, 18, 14, 25]} /><thead><tr><th>Source</th><th>Relationship</th><th>Target</th><th>Evidence status</th><th>Evidence</th></tr></thead><tbody>
     {relationships.map(edge => <tr key={edge.id} data-relationship-id={edge.id}><th scope="row">{allById.get(edge.sourceId)?.name ?? edge.sourceId}</th><td><strong>{edge.type.replace(/Relationship$/u, "")}</strong>{coreRelationshipLabel(edge) ? <small>{coreRelationshipLabel(edge)}</small> : null}</td><td>{allById.get(edge.targetId)?.name ?? edge.targetId}</td><td>{edge.confidence === "proven" ? "Proven" : "Indicated"}</td><td><EvidenceList model={model} spans={edge.evidence} showAll={showAllEvidence} /></td></tr>)}
     {!relationships.length ? <tr><td colSpan={5} className={styles.emptyCell}>No source-supported relationship was identified.</td></tr> : null}
@@ -459,8 +457,8 @@ function ReviewEditor({ model, overlay, update, reset, markReviewed, save, savin
             </Field>
           </div>
           <div className={styles.reviewActions}>
-            <Button variant="secondary" disabled={saving} className={styles.reviewAction} data-tone={isConfirmed ? "success" : undefined} aria-pressed={isConfirmed} onClick={() => update(element.id, { review: isConfirmed ? "rejected" : "confirmed" })}>{isConfirmed ? "Confirmed" : "Confirm"}</Button>
-            <Button variant="secondary" disabled={saving} className={styles.reviewAction} data-tone={isRejected ? "error" : undefined} aria-pressed={isRejected} onClick={() => update(element.id, { review: "rejected" })}>Reject</Button>
+            <Button variant="secondary" disabled={saving} className={styles.reviewAction} data-tone={isConfirmed ? "success" : undefined} aria-pressed={isConfirmed} onClick={() => update(element.id, { review: isConfirmed ? undefined : "confirmed" })}>{isConfirmed ? "Confirmed" : "Confirm"}</Button>
+            <Button variant="secondary" disabled={saving} className={styles.reviewAction} data-tone={isRejected ? "error" : undefined} aria-pressed={isRejected} onClick={() => update(element.id, { review: isRejected ? undefined : "rejected" })}>Reject</Button>
             <Button variant="link" disabled={saving} onClick={() => reset(element.id)}>Reset</Button>
           </div>
         </div>
@@ -476,41 +474,65 @@ function ExportPanel({ model, modelHash, overlay, analysisId, accountKey }: { mo
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfError, setPdfError] = useState<AddProblem | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const pdfAbort = useRef<AbortController | null>(null);
   const closeToast = useCallback(() => setToast(null), []);
+  useEffect(() => () => { pdfAbort.current?.abort(); }, []);
   const downloadPdf = async () => {
+    pdfAbort.current?.abort();
+    const controller = new AbortController();
+    pdfAbort.current = controller;
     setPdfBusy(true);
     setPdfError(null);
     try {
       const response = await fetch(`/api/analyses/${encodeURIComponent(analysisId)}/add/pdf`, {
-        headers: { "X-SAGE-Account": accountKey }, cache: "no-store",
+        headers: { "X-SAGE-Account": accountKey },
+        credentials: "same-origin",
+        cache: "no-store",
+        signal: controller.signal,
       });
+      if (response.status === 401) {
+        window.location.replace("/login?error=session");
+        return;
+      }
       if (!response.ok) {
         const body = await response.json().catch(() => null) as AddResponse | null;
         setPdfError(addProblem(body, "Server tidak mengirim file PDF. Unduh LaTeX atau Markdown jika masalah berlanjut."));
         return;
       }
-      const href = URL.createObjectURL(await response.blob());
+      const blob = await response.blob();
+      if (controller.signal.aborted) return;
+      const sessionResponse = await fetch("/api/auth/session", { credentials: "same-origin", cache: "no-store", signal: controller.signal });
+      const sessionBody = sessionResponse.ok ? await sessionResponse.json().catch(() => null) as { data?: { accountKey?: string } } | null : null;
+      if (controller.signal.aborted) return;
+      if (!sessionResponse.ok || sessionBody?.data?.accountKey !== accountKey) {
+        window.location.replace("/login?error=session");
+        return;
+      }
+      const href = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = href;
       anchor.download = `sage-add-${repositoryName}.pdf`;
       anchor.click();
       window.setTimeout(() => URL.revokeObjectURL(href), 1000);
       setToast("File siap diunduh: PDF");
-    } catch {
+    } catch (cause) {
+      if (cause instanceof Error && cause.name === "AbortError") return;
       setPdfError(addProblem(null, "Koneksi terputus saat mengunduh PDF."));
     } finally {
-      setPdfBusy(false);
+      if (pdfAbort.current === controller) setPdfBusy(false);
     }
   };
   const repositoryName = model.snapshot.repository.split("/").at(-1) ?? "repository";
-  const downloadMarkdown = () => {
+  const downloadMarkdown = async () => {
+    const { createAddMarkdown } = await import("@sage/documents/baseline-markdown");
     const blob = new Blob([createAddMarkdown(model, overlay, (span, fileOnly) => githubEvidence(model.snapshot.repository, model.snapshot.commitSha, span, fileOnly), { modelHash })], { type: "text/markdown;charset=utf-8" });
     const href = URL.createObjectURL(blob); const anchor = document.createElement("a");
     anchor.href = href; anchor.download = repositoryName + "-architecture-definition-document.md"; anchor.click();
     window.setTimeout(() => URL.revokeObjectURL(href), 1000);
     setToast("File siap diunduh: Markdown");
   };
-  const downloadLatex = () => {
+  const downloadLatex = async () => {
+    const { createAddLatex } = await import("@sage/documents/baseline-latex");
     const blob = new Blob([createAddLatex(model, overlay, (span, fileOnly) => githubEvidence(model.snapshot.repository, model.snapshot.commitSha, span, fileOnly), { modelHash, generatedAt: new Date().toISOString() })], { type: "application/x-tex;charset=utf-8" });
     const href = URL.createObjectURL(blob); const anchor = document.createElement("a");
     anchor.href = href; anchor.download = repositoryName + "-architecture-definition-document.tex"; anchor.click();
@@ -631,9 +653,30 @@ export function AddWorkspace({ analysisId, accountKey, context }: { analysisId: 
 
   function updateElement(id: string, patch: NonNullable<AddReviewOverlay["elements"][string]>) {
     setSaveMessage(null); setSaveError(null);
-    setOverlay(current => ({ ...current, elements: { ...current.elements, [id]: { ...current.elements[id], ...patch } } }));
+    setOverlay(current => {
+      const merged = { ...current.elements[id], ...patch };
+      if (merged.review === undefined) delete merged.review;
+      const elements = { ...current.elements };
+      if (Object.keys(merged).length === 0) delete elements[id];
+      else elements[id] = merged;
+      return { ...current, elements };
+    });
   }
   function resetElement(id: string) { setOverlay(current => { const elements = { ...current.elements }; delete elements[id]; return { ...current, elements }; }); setSaveMessage(null); }
+
+  const hasUnsavedReview = Boolean(
+    visibleData && JSON.stringify({ status: overlay.status, elements: overlay.elements }) !==
+      JSON.stringify({ status: visibleData.overlay.status, elements: visibleData.overlay.elements }),
+  );
+  useEffect(() => {
+    if (!hasUnsavedReview) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [hasUnsavedReview]);
 
   async function saveReview() {
     if (!visibleData) return;

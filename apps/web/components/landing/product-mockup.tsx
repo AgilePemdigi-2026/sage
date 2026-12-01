@@ -76,9 +76,10 @@ export function ProductMockup({ copy }: { copy: MockupCopy }) {
   const stage = useRef<HTMLDivElement>(null);
   const inView = useInView(stage, { amount: 0.35 });
   const reduced = useReducedMotion();
+  const [paused, setPaused] = useState(false);
   const [index, setIndex] = useState(0);
   const frame = reduced ? FINAL : TIMELINE[index] ?? FINAL;
-  const running = inView && !reduced;
+  const running = inView && !reduced && !paused;
 
   useEffect(() => {
     if (!running) return;
@@ -89,7 +90,27 @@ export function ProductMockup({ copy }: { copy: MockupCopy }) {
   const scene = frame.ck ? "ck" : frame.add ? "add" : "progress";
   const total = copy.stages.length;
 
-  return <div ref={stage} className={styles.stage} data-scene={scene} data-paused={running ? undefined : "true"} aria-hidden="true">
+  return <div>
+    {!reduced ? <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
+      <button
+        type="button"
+        aria-pressed={paused}
+        onClick={() => setPaused(current => !current)}
+        style={{
+          fontSize: 12,
+          fontWeight: 600,
+          padding: "4px 10px",
+          borderRadius: 999,
+          border: "1px solid var(--color-border)",
+          background: "var(--color-surface)",
+          color: "var(--color-muted)",
+          cursor: "pointer",
+        }}
+      >
+        {paused ? "Lanjutkan pratinjau" : "Jeda pratinjau"}
+      </button>
+    </div> : null}
+    <div ref={stage} className={styles.stage} data-scene={scene} data-paused={running ? undefined : "true"} aria-hidden="true">
     <section className={`${styles.mockCard} ${styles.mockProgress}`} data-card="progress">
       <header className={styles.mockHead}>
         <Icon name="listChecks" />
@@ -144,5 +165,6 @@ export function ProductMockup({ copy }: { copy: MockupCopy }) {
       </code></pre>
       </CardBody>
     </section>
+    </div>
   </div>;
 }
