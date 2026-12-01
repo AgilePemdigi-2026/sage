@@ -32,38 +32,38 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and publish web
-        id: web
+      - name: Build local candidate web image
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           target: web
           platforms: linux/amd64
-          push: true
-          tags: ${{ steps.identity.outputs.prefix }}-web:sha-${{ github.sha }}
+          load: true
+          push: false
+          tags: sage-web:candidate-${{ github.sha }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=sage-release
           cache-to: type=gha,mode=max,scope=sage-release
-      - name: Build and publish worker
-        id: worker
+      - name: Build local candidate worker image
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           target: worker
           platforms: linux/amd64
-          push: true
-          tags: ${{ steps.identity.outputs.prefix }}-worker:sha-${{ github.sha }}
+          load: true
+          push: false
+          tags: sage-worker:candidate-${{ github.sha }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=sage-release
           cache-to: type=gha,mode=max,scope=sage-release
-      - name: Verify pulled images and production Compose
+      - name: Verify candidate images and production Compose before push
         env:
-          SAGE_WEB_IMAGE: ${{ steps.identity.outputs.prefix }}-web@${{ steps.web.outputs.digest }}
-          SAGE_WORKER_IMAGE: ${{ steps.identity.outputs.prefix }}-worker@${{ steps.worker.outputs.digest }}
+          SAGE_WEB_IMAGE: sage-web:candidate-${{ github.sha }}
+          SAGE_WORKER_IMAGE: sage-worker:candidate-${{ github.sha }}
         shell: bash
         run: |
           set -euo pipefail
@@ -76,8 +76,6 @@ jobs:
           echo "::add-mask::$POSTGRES_PASSWORD"
           echo "::add-mask::$CREDENTIAL_ENCRYPTION_KEY"
           node scripts/check-deployment.mjs
-          docker pull "$SAGE_WEB_IMAGE"
-          docker pull "$SAGE_WORKER_IMAGE"
           for image in "$SAGE_WEB_IMAGE" "$SAGE_WORKER_IMAGE"; do
             test "$(docker image inspect "$image" --format '{{.Architecture}}')" = amd64
             test "$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
@@ -85,6 +83,39 @@ jobs:
           trap 'docker compose -p sage-release-check -f compose.coolify.yaml down -v' EXIT
           docker compose -p sage-release-check -f compose.coolify.yaml up -d --wait --wait-timeout 180
           node scripts/smoke-deployment.mjs --project sage-release-check
+      - name: Publish verified web image
+        id: web
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          target: web
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.identity.outputs.prefix }}-web:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=sage-release
+      - name: Publish verified worker image
+        id: worker
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          target: worker
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.identity.outputs.prefix }}-worker:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=sage-release
+      - name: Record verified release manifest
+        env:
+          SAGE_WEB_IMAGE: ${{ steps.identity.outputs.prefix }}-web@${{ steps.web.outputs.digest }}
+          SAGE_WORKER_IMAGE: ${{ steps.identity.outputs.prefix }}-worker@${{ steps.worker.outputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
           mkdir -p release
           printf 'SAGE_WEB_IMAGE=%s\nSAGE_WORKER_IMAGE=%s\n' "$SAGE_WEB_IMAGE" "$SAGE_WORKER_IMAGE" > release/images.env
           printf '{"commit":"%s","platform":"linux/amd64","web":"%s","worker":"%s","smoke":"passed"}\n' \
