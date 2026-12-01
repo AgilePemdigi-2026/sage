@@ -189,6 +189,13 @@ function freezeArtifact<T extends AnalysisStageArtifact>(value: T): T {
   return Object.freeze(value);
 }
 
+function containsBinary(value: unknown): boolean {
+  if (value === null || typeof value !== "object") return false;
+  if (value instanceof Uint8Array) return true;
+  if (Array.isArray(value)) return value.some(containsBinary);
+  return Object.values(value).some(containsBinary);
+}
+
 function handlerContext(
   input: PersistedAnalysisStageInput,
   outputs: ReadonlyMap<AnalysisStageKey, AnalysisStageArtifact>,
@@ -196,7 +203,9 @@ function handlerContext(
   const target = freezeArtifact(cloneArtifact(input.target)) as unknown as AnalysisStageTargetContext;
   const configuration = freezeArtifact(cloneArtifact(input.configuration)) as ReadonlyJsonValue;
   const previousStages: Partial<Record<AnalysisStageKey, AnalysisStageArtifact>> = Object.create(null) as Partial<Record<AnalysisStageKey, AnalysisStageArtifact>>;
-  for (const [key, output] of outputs) previousStages[key] = freezeArtifact(cloneArtifact(output));
+  for (const [key, output] of outputs) {
+    previousStages[key] = Object.isFrozen(output) && !containsBinary(output) ? output : freezeArtifact(cloneArtifact(output));
+  }
   Object.freeze(previousStages);
   return Object.freeze({
     target,
@@ -339,7 +348,7 @@ export async function runAnalysisStages(
       let output: AnalysisStageArtifact | void;
       try {
         output = await invokeHandler(handler, handlerContext(persistedInput, outputs), controller.signal);
-        if (output !== undefined) output = cloneArtifact(output);
+        if (output !== undefined) output = freezeArtifact(cloneArtifact(output));
       } catch (error) {
         if (abortCause === "LEASE_LOST" || abortCause === "LEASE_UNVERIFIED") break;
         const failureCode = abortCause === "TIMEOUT"

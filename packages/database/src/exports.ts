@@ -590,12 +590,12 @@ export async function failExportJob(db: PrismaClient, inputClaim: ExportJobClaim
       UPDATE "Job" AS job SET "status" = 'FAILED', "finishedAt" = clock_timestamp(), "errorCode" = ${errorCode}, "updatedAt" = clock_timestamp()
       WHERE job."id" = ${claim.jobId} AND job."ownerUserId" = ${claim.ownerUserId} AND job."analysisId" = ${claim.analysisId}
         AND job."exportId" = ${claim.exportId} AND job."type" = 'EXPORT' AND job."status" = 'RUNNING'
-        AND job."attempt" = ${claim.attempt} AND job."leaseExpiresAt" > clock_timestamp()
+        AND job."attempt" = ${claim.attempt} AND job."leaseExpiresAt" > transaction_timestamp()
         AND EXISTS (SELECT 1 FROM "Export" AS export WHERE export."id" = job."exportId"
           AND export."ownerUserId" = job."ownerUserId" AND export."analysisId" = job."analysisId"
           AND export."format"::text = ${claim.format})
         AND EXISTS (SELECT 1 FROM "WorkerSlot" AS slot WHERE slot."slotKey" = ${EXPORT_SLOT} AND slot."jobId" = job."id"
-          AND slot."ownerUserId" = job."ownerUserId" AND slot."leaseTokenHash" = ${leaseTokenHash} AND slot."leaseUntil" > clock_timestamp())
+          AND slot."ownerUserId" = job."ownerUserId" AND slot."leaseTokenHash" = ${leaseTokenHash} AND slot."leaseUntil" > transaction_timestamp())
       RETURNING job."id"
     `;
     if (jobRows.length === 0) return false;
@@ -607,7 +607,7 @@ export async function failExportJob(db: PrismaClient, inputClaim: ExportJobClaim
         AND export."documentHash" = ${claim.documentHash} AND export."rendererVersion" = ${claim.rendererVersion}
         AND EXISTS (SELECT 1 FROM "Job" AS job WHERE job."id" = ${claim.jobId} AND job."ownerUserId" = ${claim.ownerUserId}
           AND job."exportId" = export."id" AND job."status" = 'FAILED' AND job."attempt" = ${claim.attempt}
-          AND job."leaseExpiresAt" > clock_timestamp())
+          AND job."leaseExpiresAt" > transaction_timestamp())
       RETURNING export."id"
     `;
     if (exportRows.length !== 1) throw new ExportQueueInvariantError();
@@ -615,9 +615,9 @@ export async function failExportJob(db: PrismaClient, inputClaim: ExportJobClaim
       UPDATE "WorkerSlot" AS slot SET "jobId" = NULL, "ownerUserId" = NULL, "leaseUntil" = NULL, "heartbeatAt" = NULL,
         "leaseTokenHash" = NULL, "updatedAt" = clock_timestamp()
       WHERE slot."slotKey" = ${EXPORT_SLOT} AND slot."jobId" = ${claim.jobId} AND slot."ownerUserId" = ${claim.ownerUserId}
-        AND slot."leaseTokenHash" = ${leaseTokenHash} AND slot."leaseUntil" > clock_timestamp()
+        AND slot."leaseTokenHash" = ${leaseTokenHash} AND slot."leaseUntil" > transaction_timestamp()
         AND EXISTS (SELECT 1 FROM "Job" AS job WHERE job."id" = ${claim.jobId} AND job."ownerUserId" = ${claim.ownerUserId}
-          AND job."exportId" = ${claim.exportId} AND job."attempt" = ${claim.attempt} AND job."leaseExpiresAt" > clock_timestamp()
+          AND job."exportId" = ${claim.exportId} AND job."attempt" = ${claim.attempt} AND job."leaseExpiresAt" > transaction_timestamp()
           AND EXISTS (SELECT 1 FROM "Export" AS export WHERE export."id" = job."exportId"
             AND export."ownerUserId" = job."ownerUserId" AND export."format"::text = ${claim.format}))
       RETURNING slot."slotKey"
@@ -645,9 +645,9 @@ export async function completeExportJob(db: PrismaClient, inputClaim: ExportJobC
       SELECT EXISTS (SELECT 1 FROM "WorkerSlot" AS slot JOIN "Job" AS job ON job."id" = slot."jobId" AND job."ownerUserId" = slot."ownerUserId"
         JOIN "Export" AS export ON export."id" = job."exportId" AND export."ownerUserId" = job."ownerUserId"
         WHERE slot."slotKey" = ${EXPORT_SLOT} AND slot."jobId" = ${claim.jobId} AND slot."ownerUserId" = ${claim.ownerUserId}
-          AND slot."leaseTokenHash" = ${leaseTokenHash} AND slot."leaseUntil" > clock_timestamp()
+          AND slot."leaseTokenHash" = ${leaseTokenHash} AND slot."leaseUntil" > transaction_timestamp()
           AND job."analysisId" = ${claim.analysisId} AND job."exportId" = ${claim.exportId} AND job."type" = 'EXPORT'
-          AND job."status" = 'RUNNING' AND job."attempt" = ${claim.attempt} AND job."leaseExpiresAt" > clock_timestamp()
+          AND job."status" = 'RUNNING' AND job."attempt" = ${claim.attempt} AND job."leaseExpiresAt" > transaction_timestamp()
           AND export."status" = 'GENERATING' AND export."documentHash" = ${claim.documentHash}
           AND export."format"::text = ${claim.format} AND export."rendererVersion" = ${claim.rendererVersion}) AS "active"
     `;
@@ -677,9 +677,9 @@ export async function completeExportJob(db: PrismaClient, inputClaim: ExportJobC
         AND EXISTS (SELECT 1 FROM "Export" AS export WHERE export."id" = job."exportId"
           AND export."ownerUserId" = job."ownerUserId" AND export."analysisId" = job."analysisId"
           AND export."format"::text = ${claim.format})
-        AND job."leaseExpiresAt" > clock_timestamp() AND EXISTS (SELECT 1 FROM "WorkerSlot" AS slot
+        AND job."leaseExpiresAt" > transaction_timestamp() AND EXISTS (SELECT 1 FROM "WorkerSlot" AS slot
           WHERE slot."slotKey" = ${EXPORT_SLOT} AND slot."jobId" = job."id" AND slot."ownerUserId" = job."ownerUserId"
-            AND slot."leaseTokenHash" = ${leaseTokenHash} AND slot."leaseUntil" > clock_timestamp())
+            AND slot."leaseTokenHash" = ${leaseTokenHash} AND slot."leaseUntil" > transaction_timestamp())
       RETURNING job."id"
     `;
     if (jobRows.length !== 1) throw new ExportQueueInvariantError();

@@ -70,7 +70,7 @@ test("Markdown and LaTeX render source-backed facts, pinned evidence, and option
     assert.ok(output.includes("src/models/customer.ts"), "export retains source evidence path");
     assert.ok(output.includes(commitSha), "export keeps the pinned commit identity");
   }
-  assert.ok(!markdown.includes("#L") && !latex.includes("#L"), "ADD exports link to the pinned file without line anchors to keep dense tables readable");
+  assert.ok(markdown.includes("#L8-L11") && latex.includes("\\#L8-L11"), "ADD exports preserve line-level evidence anchors in link targets while keeping compact file labels");
   assert.ok(!markdown.includes("Review overlay") && !latex.includes("Review overlay"), "exports do not require the reader to confirm every generated item");
   assert.ok(!markdown.includes("Not assessed") && !latex.includes("Not assessed"), "exports omit artifacts that source cannot establish");
   assert.ok(!markdown.includes("Requires confirmation") && !latex.includes("Requires confirmation"), "exports do not contain manual-verification placeholders");
@@ -94,7 +94,7 @@ test("Markdown and LaTeX render source-backed facts, pinned evidence, and option
   assert.ok(latex.includes("\\setlength{\\tabcolsep}{3pt}") && latex.includes("\\setlength{\\extrarowheight}{4pt}"), "table cells have inner and vertical spacing from their borders");
   assert.ok(latex.includes(">{\\centering\\arraybackslash}p{"), "table columns center content with padding defined in the column layout");
   assert.ok(latex.includes("\\endfirsthead") && latex.includes("\\endhead"), "long table headers repeat on continuation pages");
-  assert.ok(latex.includes("\\href{") && !latex.includes("#L"), "PDF evidence links show file paths without line ranges");
+  assert.ok(latex.includes("\\href{") && latex.includes("\\#L8-L11") && !latex.includes("customer.ts:8"), "PDF evidence links preserve line anchors in href while keeping compact file labels");
   assert.ok(!latex.includes("PHASE C") && !latex.includes("Phase C:"), "cover, contents, and running header omit Phase C wording");
   assert.ok(!latex.includes("\\begin{landscape}") && !latex.includes("pdflscape"), "ADD pages remain portrait with upright headers and page numbers");
   assert.ok(!latex.includes("\\begin{figure}"), "diagrams remain inline so page composition stays controlled");
@@ -217,7 +217,7 @@ test("PDF keeps dense evidence rows within a readable compact table", () => {
   expanded.matrices.applicationData[0]!.evidence = expanded.elements[0]!.evidence;
   const markdown = createAddMarkdown(expanded, emptyAddReviewOverlay(), evidenceUrl, { modelHash });
   assert.ok(markdown.length < 20_000, "Markdown remains a compact counterpart to the PDF instead of expanding each span and reason");
-  assert.ok(markdown.includes("+ 2 additional evidence files") && !markdown.includes("#L"), "Markdown uses the same compact, file-level evidence style");
+  assert.ok(markdown.includes("+ 2 additional evidence files") && markdown.includes("#L1-L2") && !markdown.includes("evidence-1.ts:1"), "Markdown keeps compact file labels while preserving line-level anchors in links");
 });
 
 test("Application Cooperation PDF shows a connected high-level view without endpoint clutter", () => {

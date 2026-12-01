@@ -29,10 +29,11 @@ export default async function AnalysisGraphPage({ params }: { params: Promise<{ 
   const db = database();
   const session = await resolveSession(db, token, new Date());
   if (!session) redirect("/login?error=session");
-  const user = await db.user.findUnique({ where: { id: session.userId }, select: { githubUserId: true } });
+  const [user, head] = await Promise.all([
+    db.user.findUnique({ where: { id: session.userId }, select: { githubUserId: true } }),
+    readAnalysisHead(db, session.userId, analysisId),
+  ]);
   if (!user) redirect("/login?error=session");
-
-  const head = await readAnalysisHead(db, session.userId, analysisId);
   return <DesignFrame active="history">
     {head ? <AnalysisPageHead head={head} tab="Code Knowledge" /> : null}
     <LiveGraphClient analysisId={analysisId} accountKey={user.githubUserId} />

@@ -205,6 +205,12 @@ export function createHistoryData(options: HistoryDataOptions) {
     isDeletionActive(analysisId: string): boolean {
       return deletionRequests.has(analysisId);
     },
+    dispose(): void {
+      accountGeneration += 1;
+      generation += 1;
+      for (const controller of deletionRequests.values()) controller.abort();
+      deletionRequests.clear();
+    },
     reload(accountKey: string, query: string, status: string, signal: AbortSignal): void {
       if (activeAccountKey !== accountKey) {
         const switchedFromAccount = activeAccountKey !== null;

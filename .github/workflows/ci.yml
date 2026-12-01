@@ -119,8 +119,10 @@ jobs:
           SAGE_PIPELINE_TESTS: "1"
         run: npm run test:pipeline:integration
 
-      - name: Build the production Docker image
-        run: docker build --target web --tag sage-web:ci .
+      - name: Build the production Docker images
+        run: |
+          docker build --target web --tag sage-web:ci .
+          docker build --target worker --tag sage-worker:ci .
 
       - name: Prepare pinned ADD benchmark corpora
         env:

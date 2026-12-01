@@ -29,7 +29,7 @@ function evidenceLinks(spans: EvidenceSpan[], makeUrl: EvidenceUrlBuilder): stri
   const links = files.slice(0, MAX_EVIDENCE_FILES_PER_ROW).map(span => {
     const short = shortPath(span.filePath);
     const label = markdownText(counts.get(short) === 1 ? short : span.filePath, true);
-    return "[" + label + "](" + linkDestination(makeUrl(span, true)) + ")";
+    return "[" + label + "](" + linkDestination(makeUrl(span, false)) + ")";
   });
   if (files.length > links.length) links.push(`+ ${files.length - links.length} additional evidence files`);
   return links.join(", ");

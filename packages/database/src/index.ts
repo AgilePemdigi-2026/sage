@@ -7,7 +7,9 @@ export function database(): PrismaClient {
   if (!state.sageDatabase) {
     const connectionString = process.env.DATABASE_URL;
     if (!connectionString) throw new Error("DATABASE_URL wajib diisi.");
-    const adapter = new PrismaPg({ connectionString, max: 5, connectionTimeoutMillis: 5000, idleTimeoutMillis: 10000 });
+    const configuredMax = Number.parseInt(process.env.SAGE_DB_POOL_MAX ?? "", 10);
+    const max = Number.isFinite(configuredMax) && configuredMax >= 5 && configuredMax <= 50 ? configuredMax : 12;
+    const adapter = new PrismaPg({ connectionString, max, connectionTimeoutMillis: 5000, idleTimeoutMillis: 10000 });
     state.sageDatabase = new PrismaClient({ adapter });
   }
   return state.sageDatabase;

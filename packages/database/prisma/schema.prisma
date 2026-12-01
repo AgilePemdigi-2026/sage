@@ -169,7 +169,7 @@ model Repository {
   githubRepositoryId String               @unique
   ownerLogin         String
   name               String
-  fullName           String               @unique
+  fullName           String
   visibility         RepositoryVisibility @default(UNKNOWN)
   defaultBranch      String?
   archived           Boolean              @default(false)
@@ -178,6 +178,7 @@ model Repository {
   analyses           Analysis[]
 
   @@index([ownerLogin, name])
+  @@index([fullName])
 }
 
 model Analysis {

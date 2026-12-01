@@ -104,7 +104,8 @@ test("consented LLM receives bounded ADD facts without source, evidence, reposit
   assert.equal(result.outcome, "used");
   assert.equal(result.model.generation.llmOutcome, "used");
   assert.equal(result.model.generation.llmModel, "campus-model");
-  const request = JSON.parse(sentBody) as { messages: Array<{ role: string; content: string }> };
+  const request = JSON.parse(sentBody) as { response_format?: { type?: string }; messages: Array<{ role: string; content: string }> };
+  assert.deepEqual(request.response_format, { type: "json_object" });
   const userMessage = request.messages.find(message => message.role === "user");
   assert.ok(userMessage);
   const sent = JSON.parse(userMessage.content) as { facts: Record<string, unknown>; coreViews: Record<string, unknown>; omitted: Record<string, unknown>; viewCounts: Record<string, unknown> };

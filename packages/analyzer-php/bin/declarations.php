@@ -1018,7 +1018,9 @@ function references(array $nodes, array $namespaceFacts, array $supportedNodeIds
 
     foreach ($namespaceFacts as $namespace) {
         $namespaceName = (string) ($namespace['name'] ?? '');
-        $sourceQualifiedName = $namespaceName === '' ? $path : $path . '#namespace:' . $namespaceName;
+        $sourceQualifiedName = is_int($namespace['startByte'] ?? null)
+            ? $path . '#namespace:' . ($namespaceName === '' ? '(global)' : $namespaceName)
+            : $path;
         $sourceStartByte = is_int($namespace['startByte'] ?? null) ? $namespace['startByte'] : 0;
         $sourceEndByte = is_int($namespace['endByte'] ?? null) ? $namespace['endByte'] : $moduleEnd;
         foreach (($namespace['imports'] ?? []) as $import) {

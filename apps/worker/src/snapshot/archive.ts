@@ -167,6 +167,8 @@ function validateTarEnd(rawBytes: number, tail: Buffer): void {
   for (const byte of tail) if (byte !== 0) throw fail("MALFORMED_ARCHIVE");
 }
 
+let lastParsedArchive: { key: string; value: ParsedSnapshotArchive } | null = null;
+
 /**
  * Parses an in-memory GitHub tar.gz snapshot without touching the filesystem.
  * The archive is capped before decompression, raw tar bytes are capped before
@@ -180,8 +182,17 @@ export async function parseSnapshotArchive(
   if (!(archive instanceof Uint8Array)) throw fail("MALFORMED_ARCHIVE");
   if (archive.byteLength === 0) throw fail("MALFORMED_ARCHIVE");
   if (archive.byteLength > limits.maxArchiveBytes) throw fail("ARCHIVE_TOO_LARGE");
+  if (options.signal?.aborted) throw fail("ABORTED");
 
   const archiveBytes = Buffer.from(archive);
+  const archiveSha256 = createHash("sha256").update(archiveBytes).digest("hex");
+  const cacheKey = `${archiveSha256}\0${JSON.stringify(limits)}`;
+  if (lastParsedArchive?.key === cacheKey) {
+    return {
+      ...lastParsedArchive.value,
+      files: lastParsedArchive.value.files.map((file) => ({ ...file })),
+    };
+  }
   const maxEntries = limits.maxFiles * 2 + 2;
   const maxRawTarBytes = limits.maxExtractedBytes + maxEntries * TAR_BLOCK_BYTES + MAX_RAW_TAR_HEADER_OVERHEAD;
   const controller = new AbortController();
@@ -329,9 +340,10 @@ export async function parseSnapshotArchive(
     if (entryFailure) throw entryFailure;
     if (rootName === null) throw fail("MALFORMED_ARCHIVE");
 
-    const archiveSha256 = createHash("sha256").update(archiveBytes).digest("hex");
     ensureActive();
-    return { archiveSha256, byteLength: archiveBytes.byteLength, files, extractedBytes };
+    const parsed: ParsedSnapshotArchive = { archiveSha256, byteLength: archiveBytes.byteLength, files, extractedBytes };
+    lastParsedArchive = { key: cacheKey, value: parsed };
+    return { ...parsed, files: files.map((file) => ({ ...file })) };
   } catch (error) {
     if (entryFailure) throw entryFailure;
     if (timedOut) throw fail("TIMEOUT");

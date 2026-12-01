@@ -4,10 +4,19 @@ import { canonicalizeCcm, createEdgeId, createNodeId, type CcmEdge, type CcmFile
 const VERSION = "sage-python-static-0.1.3";
 const sha256 = (value: Uint8Array | string) => createHash("sha256").update(value).digest("hex");
 function lineIndent(line: string): number { return line.match(/^[ \t]*/u)?.[0].replaceAll("\t", "    ").length ?? 0; }
-function lineOffsets(text: string): number[] {
-  const offsets = [0];
-  for (let index = 0; index < text.length; index++) if (text[index] === "\n") offsets.push(index + 1);
-  return offsets;
+interface LineOffsets { utf16: number[]; byte: number[] }
+function lineOffsets(text: string): LineOffsets {
+  const utf16 = [0];
+  const byte = [0];
+  let bytePos = 0;
+  for (let index = 0; index < text.length;) {
+    const code = text.codePointAt(index)!;
+    const width = code > 0xffff ? 2 : 1;
+    bytePos += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
+    index += width;
+    if (code === 0x0a) { utf16.push(index); byte.push(bytePos); }
+  }
+  return { utf16, byte };
 }
 function pythonCodeLines(lines: string[]): string[] {
   let tripleQuote: "'''" | '"""' | null = null;
@@ -70,17 +79,29 @@ function pythonAssignedNames(line: string): string[] {
   const annotation = line.match(/^\s*(.+?)\s*:\s*[^=]+$/u);
   return annotation ? assignmentTargetNames(annotation[1]!) : [];
 }
-function byteOffset(text: string, utf16: number): number { return Buffer.byteLength(text.slice(0, utf16), "utf8"); }
-function evidence(path: string, hash: string, text: string, offsets: number[], startLine: number, endLine: number, role: EvidenceSpan["role"]): EvidenceSpan {
-  const startUtf16 = offsets[Math.max(0, startLine - 1)] ?? 0;
-  let endUtf16 = Math.min(text.length, offsets[endLine] ?? text.length);
-  if (endLine < offsets.length && endUtf16 > startUtf16 && text[endUtf16 - 1] === "\n") endUtf16 -= 1;
-  const startPrefix = text.slice(0, startUtf16).split("\n").at(-1) ?? "";
-  const endPrefix = text.slice(0, endUtf16).split("\n").at(-1) ?? "";
-  const startColumn = Array.from(startPrefix).length + 1;
-  const endColumn = Array.from(endPrefix).length + 1;
-  const endPosition = text.slice(0, endUtf16).split("\n");
-  return { filePath: path, fileSha256: hash, startByte: byteOffset(text, startUtf16), endByte: byteOffset(text, endUtf16), startLine, endLine: endPosition.length, startColumn, endColumn, role };
+function evidence(path: string, hash: string, text: string, offsets: LineOffsets, startLine: number, endLine: number, role: EvidenceSpan["role"]): EvidenceSpan {
+  const startIdx = Math.max(0, Math.min(offsets.utf16.length - 1, startLine - 1));
+  const startUtf16 = offsets.utf16[startIdx] ?? 0;
+  const startByte = offsets.byte[startIdx] ?? 0;
+  const hasNextLine = endLine < offsets.utf16.length;
+  let endUtf16 = hasNextLine ? offsets.utf16[endLine]! : text.length;
+  if (hasNextLine && endUtf16 > startUtf16 && text[endUtf16 - 1] === "\n") endUtf16 -= 1;
+  const endIdx = Math.max(startIdx, Math.min(offsets.utf16.length - 1, endLine - 1));
+  const endLineStartUtf16 = offsets.utf16[endIdx] ?? startUtf16;
+  const endLineStartByte = offsets.byte[endIdx] ?? startByte;
+  const endLineSlice = text.slice(endLineStartUtf16, endUtf16);
+  const endByte = endLineStartByte + Buffer.byteLength(endLineSlice, "utf8");
+  return {
+    filePath: path,
+    fileSha256: hash,
+    startByte,
+    endByte,
+    startLine,
+    endLine: endIdx + 1,
+    startColumn: 1,
+    endColumn: Array.from(endLineSlice).length + 1,
+    role,
+  };
 }
 function indentAt(lines: string[], index: number): number { return lineIndent(lines[index] ?? ""); }
 function blockEnd(lines: string[], start: number, indent: number): number {
@@ -120,14 +141,43 @@ function importModulePath(currentPath: string, requestedModule: string): string 
   const base = packageParts.slice(0, Math.max(0, packageParts.length - leadingDots + 1));
   return [...base, ...suffix.split(".").filter(Boolean)].join(".");
 }
+function collectMultilineFromImport(codeLines: string[], startIndex: number, initialExpression: string | undefined): { expression: string | undefined; endIndex: number } {
+  const trimmed = initialExpression?.trim() ?? "";
+  if (!trimmed.startsWith("(") || trimmed.includes(")")) return { expression: initialExpression, endIndex: startIndex };
+  const parts = [trimmed];
+  for (let cursor = startIndex + 1; cursor < codeLines.length; cursor++) {
+    const line = (codeLines[cursor] ?? "").trim();
+    parts.push(line);
+    if (line.includes(")")) return { expression: parts.join(" "), endIndex: cursor };
+  }
+  return { expression: initialExpression, endIndex: startIndex };
+}
 function fromImportSymbols(expression: string | undefined): Array<{ symbol: string; alias: string }> {
   const list = expression?.trim() ?? "";
-  // A multiline import opener provides evidence for the module. Its bindings are unknown.
   if (list.startsWith("(") && !list.endsWith(")")) return [];
   return list.replace(/^\(|\)$/gu, "").split(",").flatMap(value => {
     const match = value.trim().match(/^([A-Za-z_]\w*)(?:\s+as\s+([A-Za-z_]\w*))?$/u);
     return match ? [{ symbol: match[1]!, alias: match[2] ?? match[1]! }] : [];
   });
+}
+function extractBalancedParens(text: string, openIndex: number): string | null {
+  let depth = 0;
+  let quote: string | null = null;
+  for (let index = openIndex; index < text.length; index++) {
+    const ch = text[index]!;
+    if (quote) {
+      if (ch === "\\") { index++; continue; }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') { quote = ch; continue; }
+    if (ch === "(") depth++;
+    else if (ch === ")") {
+      depth--;
+      if (depth === 0) return text.slice(openIndex + 1, index);
+    }
+  }
+  return null;
 }
 function literalMethodList(value: string): string[] | null {
   const list = value.match(/^\s*\[([\s\S]*)\]\s*$/u)?.[1];
@@ -141,11 +191,16 @@ function routeAttributes(decorators: string): Record<string, JsonValue> | null {
   // concatenation/interpolation is not the route declared at runtime.
   const direct = decorators.match(/@(?:[A-Za-z_]\w*\.)?(get|post|put|patch|delete|options|head|trace)\(\s*(["'])([^"']*)\2(?=\s*(?:,|\)))/iu);
   if (direct) return { routeMethod: direct[1]!.toUpperCase(), routePath: direct[3]!, routeFramework: "python-decorator" };
-  const generic = decorators.match(/@(?:[A-Za-z_]\w*\.)?(?:api_route|route)\(\s*(["'])([^"']*)\1(?=\s*(?:,|\)))([^)]*)\)/iu);
-  if (generic) {
-    const methodsExpression = generic[3]!.match(/\bmethods\s*=\s*(\[[^\]]*\])(?=\s*(?:,|$))/iu)?.[1];
-    const methods = methodsExpression ? literalMethodList(methodsExpression) : null;
-    if (methods?.length) return { routeMethod: methods.slice(0, 4).join("/"), routePath: generic[2]!, routeFramework: "python-decorator" };
+  const genericHeader = decorators.match(/@(?:[A-Za-z_]\w*\.)?(?:api_route|route)\s*\(/iu);
+  if (genericHeader && genericHeader.index !== undefined) {
+    const openIndex = genericHeader.index + genericHeader[0].length - 1;
+    const inside = extractBalancedParens(decorators, openIndex);
+    if (inside !== null) {
+      const pathMatch = inside.match(/^\s*(["'])([^"']*)\1(?=\s*(?:,|$))/u);
+      const methodsExpression = inside.match(/\bmethods\s*=\s*(\[[^\]]*\])(?=\s*(?:,|$))/iu)?.[1];
+      const methods = methodsExpression ? literalMethodList(methodsExpression) : null;
+      if (pathMatch && methods?.length) return { routeMethod: methods.slice(0, 4).join("/"), routePath: pathMatch[2]!, routeFramework: "python-decorator" };
+    }
   }
   return null;
 }
@@ -165,7 +220,7 @@ export function analyzePythonSources(input: { snapshot: CcmSnapshot; sources: Re
   const unknownImportLinesByPath = new Map<string, number[]>();
   const uncertainBindingLinesByPath = new Map<string, Map<string, number[]>>();
   const topLevelClassIds = new Set<string>();
-  const moduleText = new Map<string, { text: string; hash: string; offsets: number[] }>();
+  const moduleText = new Map<string, { text: string; hash: string; offsets: LineOffsets }>();
   const diagnostics: Array<{ path: string; code: string; message: string; startByte: number | null; line: number | null; column: number | null }> = [];
   const hashSnapshot = input.snapshot.commitSha;
 
@@ -181,7 +236,8 @@ export function analyzePythonSources(input: { snapshot: CcmSnapshot; sources: Re
       for (const assigned of pythonAssignedNames(codeLines[lineIndex] ?? "")) assignments.set(assigned, [...(assignments.get(assigned) ?? []), lineIndex + 1]);
       const deleted = codeLines[lineIndex]?.match(/^\s*del\s+(.+)$/u)?.[1];
       if (deleted) for (const name of assignmentTargetNames(deleted)) assignments.set(name, [...(assignments.get(name) ?? []), lineIndex + 1]);
-      const fromImport = codeLines[lineIndex]?.match(/^\s*from\s+\.*[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\s+import\s+(.+)$/u)?.[1];
+      const fromImportRaw = codeLines[lineIndex]?.match(/^\s*from\s+\.*[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\s+import\s+(.+)$/u)?.[1];
+      const { expression: fromImport } = collectMultilineFromImport(codeLines, lineIndex, fromImportRaw);
       const importMatch = codeLines[lineIndex]?.match(/^\s*import\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)(?:\s+as\s+([A-Za-z_]\w*))?/u);
       const importedNames = fromImportSymbols(fromImport).map(item => item.alias);
       if (importMatch) importedNames.push(importMatch[2] ?? importMatch[1]!.split(".")[0]!);
@@ -335,9 +391,10 @@ export function analyzePythonSources(input: { snapshot: CcmSnapshot; sources: Re
       if (!importMatch) continue;
       const requestedModule = (importMatch[1] ?? importMatch[3])!;
       const importedModule = importModulePath(path, requestedModule) || requestedModule;
-      const span = evidence(path, hash, text, offsets, index + 1, index + 1, "reference");
+      const multiline = collectMultilineFromImport(codeLines, index, importMatch[2]);
+      const span = evidence(path, hash, text, offsets, index + 1, multiline.endIndex + 1, "reference");
       const localPath = localModulePath(path, requestedModule, importedModule);
-      const importSymbols = fromImportSymbols(importMatch[2]);
+      const importSymbols = fromImportSymbols(multiline.expression);
       const targets = importSymbols.map(imported => {
         const candidates = localPath ? declarations.get(localPath)?.filter(node => node.kind === "Class" && node.name === imported.symbol) ?? [] : [];
         const bound = candidates.length === 1 && !hasChangedModelBinding(localPath!, imported.symbol, candidates[0]) ? candidates[0]! : null;

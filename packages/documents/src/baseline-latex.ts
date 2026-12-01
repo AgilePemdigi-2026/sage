@@ -9,17 +9,20 @@ export type LatexEvidenceUrlBuilder = (span: EvidenceSpan, fileOnly?: boolean) =
 
 const PDF_EVIDENCE_LINK_LIMIT = 3;
 
+const CONTROL_CHARS = /[\p{Cc}\p{Cf}]/gu;
+
 function tex(value: string): string {
   const replacements: Record<string, string> = {
     "\\": "\\textbackslash{}", "{": "\\{", "}": "\\}", "$": "\\$", "&": "\\&", "%": "\\%",
     "#": "\\#", "_": "\\_", "^": "\\textasciicircum{}", "~": "\\textasciitilde{}",
   };
-  return value.replace(/[\\{}$&%#_^~]/gu, character => replacements[character]!);
+  return value.replace(CONTROL_CHARS, " ").replace(/[\\{}$&%#_^~]/gu, character => replacements[character]!);
 }
 
 function breakableTex(value: string): string {
-  return value.split(/(\s+)/u).map(token => {
-    if (!token || /^\s+$/u.test(token)) return token;
+  return value.replace(CONTROL_CHARS, " ").split(/(\s+)/u).map(token => {
+    if (!token) return "";
+    if (/^\s+$/u.test(token)) return " ";
     const characters = Array.from(token);
     return characters.map((character, index) => {
       const escaped = tex(character);
@@ -46,7 +49,7 @@ function evidence(spans: EvidenceSpan[], makeUrl: LatexEvidenceUrlBuilder): stri
   const files = [...new Map(spans.map(span => [span.filePath, span])).values()];
   const links = files.slice(0, PDF_EVIDENCE_LINK_LIMIT).map(span => {
     const label = breakableTex(span.filePath);
-    return `\\href{${texUrl(makeUrl(span, true))}}{\\texttt{\\footnotesize ${label}}}`;
+    return `\\href{${texUrl(makeUrl(span, false))}}{\\texttt{\\footnotesize ${label}}}`;
   });
   const omitted = files.length - links.length;
   if (omitted > 0) links.push(`{\\scriptsize + ${omitted} additional evidence files}`);

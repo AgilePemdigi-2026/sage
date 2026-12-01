@@ -128,7 +128,7 @@ export async function createFixture(empty: boolean): Promise<ScenarioFixture> {
   const f: ScenarioFixture = { page, context, errors: [], userId: user.id, base };
   page.on("pageerror", error => f.errors.push(error.message));
   if (empty) return f;
-  const repository = await db.repository.upsert({ where: { fullName: "acme/fintech-core" }, update: {}, create: {
+  const repository = await db.repository.upsert({ where: { githubRepositoryId: `srs-repository-${tag}` }, update: {}, create: {
     fullName: "acme/fintech-core", ownerLogin: "acme", name: "fintech-core", githubRepositoryId: `srs-repository-${tag}`,
   } });
   const sources: Record<string, Uint8Array> = Object.fromEntries(await Promise.all(["src/model.ts", "src/endpoint.ts"].map(async path => [path,

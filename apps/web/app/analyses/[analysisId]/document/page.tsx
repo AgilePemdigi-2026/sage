@@ -29,13 +29,13 @@ export default async function AnalysisDocumentPage({ params }: { params: Promise
   const db = database();
   const session = await resolveSession(db, token, new Date());
   if (!session) redirect("/login?error=session");
-  const user = await db.user.findUnique({ where: { id: session.userId }, select: { githubUserId: true } });
+  const [user, context] = await Promise.all([
+    db.user.findUnique({ where: { id: session.userId }, select: { githubUserId: true } }),
+    readAnalysisHead(db, session.userId, analysisId),
+  ]);
   if (!user) redirect("/login?error=session");
 
-  // Page head bersama memakai detail analisis milik pengguna yang sama (owner-scoped), seperti tab Progres.
-  const context = await readAnalysisHead(db, session.userId, analysisId) ?? undefined;
-
   return <DesignFrame active="history">
-    <AddWorkspace analysisId={analysisId} accountKey={user.githubUserId} context={context} />
+    <AddWorkspace analysisId={analysisId} accountKey={user.githubUserId} context={context ?? undefined} />
   </DesignFrame>;
 }

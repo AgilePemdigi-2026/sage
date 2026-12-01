@@ -184,10 +184,12 @@ async function findIdempotencyRecord(
       status: true,
       requestHash: true,
       configurationHash: true,
+      deletionRequestedAt: true,
       jobs: { where: { type: "ANALYSIS" }, take: 1, select: { id: true } },
     },
   });
   if (!record) return null;
+  if (record.deletionRequestedAt !== null) throw new AnalysisIdempotencyConflictError();
   if (record.requestHash !== requestHash) throw new AnalysisIdempotencyConflictError();
   const job = record.jobs[0];
   if (!job) throw new AnalysisQueueInvariantError();
@@ -757,12 +759,12 @@ export async function failAnalysisJob(
       WHERE job."id" = ${claim.jobId} AND job."ownerUserId" = ${claim.ownerUserId}
         AND job."analysisId" = ${claim.analysisId} AND job."type" = 'ANALYSIS'
         AND job."status" = 'RUNNING' AND job."attempt" = ${claim.attempt}
-        AND job."leaseExpiresAt" > clock_timestamp()
+        AND job."leaseExpiresAt" > transaction_timestamp()
         AND EXISTS (
           SELECT 1 FROM "WorkerSlot" AS slot
           WHERE slot."slotKey" = ${ANALYSIS_SLOT} AND slot."jobId" = job."id"
             AND slot."ownerUserId" = job."ownerUserId" AND slot."leaseTokenHash" = ${leaseTokenHash}
-            AND slot."leaseUntil" > clock_timestamp()
+            AND slot."leaseUntil" > transaction_timestamp()
         )
       RETURNING job."id"
     `;
@@ -779,8 +781,8 @@ export async function failAnalysisJob(
           WHERE job."id" = ${claim.jobId} AND job."ownerUserId" = ${claim.ownerUserId}
             AND job."analysisId" = analysis."id" AND job."type" = 'ANALYSIS'
             AND job."status" = 'FAILED' AND job."errorCode" = ${errorCode} AND job."attempt" = ${claim.attempt}
-            AND job."leaseExpiresAt" > clock_timestamp() AND slot."slotKey" = ${ANALYSIS_SLOT}
-            AND slot."leaseTokenHash" = ${leaseTokenHash} AND slot."leaseUntil" > clock_timestamp()
+            AND job."leaseExpiresAt" > transaction_timestamp() AND slot."slotKey" = ${ANALYSIS_SLOT}
+            AND slot."leaseTokenHash" = ${leaseTokenHash} AND slot."leaseUntil" > transaction_timestamp()
         )
       RETURNING analysis."id"
     `;
@@ -796,8 +798,8 @@ export async function failAnalysisJob(
           WHERE job."id" = ${claim.jobId} AND job."ownerUserId" = ${claim.ownerUserId}
             AND job."analysisId" = stage."analysisId" AND job."type" = 'ANALYSIS'
             AND job."status" = 'FAILED' AND job."attempt" = ${claim.attempt}
-            AND job."leaseExpiresAt" > clock_timestamp() AND slot."slotKey" = ${ANALYSIS_SLOT}
-            AND slot."leaseTokenHash" = ${leaseTokenHash} AND slot."leaseUntil" > clock_timestamp()
+            AND job."leaseExpiresAt" > transaction_timestamp() AND slot."slotKey" = ${ANALYSIS_SLOT}
+            AND slot."leaseTokenHash" = ${leaseTokenHash} AND slot."leaseUntil" > transaction_timestamp()
         )
     `;
 
@@ -807,12 +809,12 @@ export async function failAnalysisJob(
           "leaseTokenHash" = NULL, "updatedAt" = clock_timestamp()
       WHERE slot."slotKey" = ${ANALYSIS_SLOT} AND slot."jobId" = ${claim.jobId}
         AND slot."ownerUserId" = ${claim.ownerUserId} AND slot."leaseTokenHash" = ${leaseTokenHash}
-        AND slot."leaseUntil" > clock_timestamp()
+        AND slot."leaseUntil" > transaction_timestamp()
         AND EXISTS (
           SELECT 1 FROM "Job" AS job
           WHERE job."id" = ${claim.jobId} AND job."ownerUserId" = ${claim.ownerUserId}
             AND job."analysisId" = ${claim.analysisId} AND job."type" = 'ANALYSIS'
-            AND job."status" = 'FAILED' AND job."attempt" = ${claim.attempt} AND job."leaseExpiresAt" > clock_timestamp()
+            AND job."status" = 'FAILED' AND job."attempt" = ${claim.attempt} AND job."leaseExpiresAt" > transaction_timestamp()
         )
       RETURNING slot."slotKey"
     `;
