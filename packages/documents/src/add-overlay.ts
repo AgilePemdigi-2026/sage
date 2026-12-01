@@ -26,11 +26,11 @@ export function parseAddReviewOverlay(model: AddBaselineModel, value: unknown, r
     if (Object.keys(patch).some(key => !["name", "featureGroup", "review"].includes(key))) throw new Error("ADD_REVIEW_INVALID");
     const next: AddReviewOverlay["elements"][string] = {};
     if (Object.hasOwn(patch, "name")) {
-      if (typeof patch.name !== "string" || !patch.name.trim() || patch.name.trim().length > 180) throw new Error("ADD_REVIEW_INVALID");
+      if (typeof patch.name !== "string" || !patch.name.trim() || patch.name.trim().length > 180 || /[\p{Cc}\p{Cf}]/u.test(patch.name)) throw new Error("ADD_REVIEW_INVALID");
       next.name = patch.name.trim();
     }
     if (Object.hasOwn(patch, "featureGroup")) {
-      if (patch.featureGroup !== null && (typeof patch.featureGroup !== "string" || patch.featureGroup.trim().length > 180)) throw new Error("ADD_REVIEW_INVALID");
+      if (patch.featureGroup !== null && (typeof patch.featureGroup !== "string" || patch.featureGroup.trim().length > 180 || /[\p{Cc}\p{Cf}]/u.test(patch.featureGroup))) throw new Error("ADD_REVIEW_INVALID");
       next.featureGroup = typeof patch.featureGroup === "string" ? patch.featureGroup.trim() || null : null;
     }
     if (Object.hasOwn(patch, "review")) {

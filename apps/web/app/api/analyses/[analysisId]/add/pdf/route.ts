@@ -16,6 +16,19 @@ export const maxDuration = 120;
 const compile = promisify(execFile);
 let compiling = false;
 const headers = { "Cache-Control": "private, no-store" };
+const PDF_CACHE_MAX = 8;
+const PDF_USER_COOLDOWN_MS = 10_000;
+const compiledPdfCache = new Map<string, Uint8Array>();
+const lastCompileByAccount = new Map<string, number>();
+
+function cachePdf(key: string, bytes: Uint8Array): void {
+  if (compiledPdfCache.has(key)) compiledPdfCache.delete(key);
+  compiledPdfCache.set(key, bytes);
+  if (compiledPdfCache.size > PDF_CACHE_MAX) {
+    const oldest = compiledPdfCache.keys().next().value;
+    if (oldest !== undefined) compiledPdfCache.delete(oldest);
+  }
+}
 
 export async function GET(request: Request, context: { params: Promise<{ analysisId: string }> }) {
   const response = await addHandlers.get(request, (await context.params).analysisId);
@@ -30,11 +43,27 @@ export async function GET(request: Request, context: { params: Promise<{ analysi
   if (!isAddBaselineModel(data.model)) {
     return addFailure("ADD_PDF_INVALID_MODEL", "Model ADD yang tersimpan gagal divalidasi untuk PDF.", 409, "Jalankan analisis baru pada commit yang sama, lalu generate ADD kembali.");
   }
+  const cacheKey = `${data.modelHash}:${data.revision}`;
+  const name = (data.model.snapshot.repository.split("/").at(-1) || "repository").replace(/[^a-z0-9_-]/gi, "-").slice(0, 100);
+  const cachedPdf = compiledPdfCache.get(cacheKey);
+  if (cachedPdf) {
+    return new Response(new Uint8Array(cachedPdf), { headers: {
+      ...headers, "Content-Type": "application/pdf",
+      "Content-Disposition": `attachment; filename="sage-add-${name}.pdf"`,
+    } });
+  }
+  const accountKey = typeof data.accountKey === "string" ? data.accountKey : "";
+  const now = Date.now();
+  const lastCompile = accountKey ? lastCompileByAccount.get(accountKey) ?? 0 : 0;
+  if (accountKey && now - lastCompile < PDF_USER_COOLDOWN_MS) {
+    return addFailure("ADD_PDF_RATE_LIMITED", "Permintaan kompilasi PDF terlalu cepat.", 429, "Tunggu beberapa detik sebelum mengunduh ulang PDF.", { "Retry-After": "10" });
+  }
   if (compiling) {
     return addFailure("ADD_PDF_BUSY", "Server sedang membuat PDF lain.", 503, "Tunggu beberapa detik lalu coba unduh lagi.", { "Retry-After": "5" });
   }
 
   compiling = true;
+  if (accountKey) lastCompileByAccount.set(accountKey, now);
   let directory: string | undefined;
   let stage: "prepare" | "storage" | "compile" = "prepare";
   try {
@@ -50,12 +79,19 @@ export async function GET(request: Request, context: { params: Promise<{ analysi
     directory = await mkdtemp(join(tmpdir(), "sage-add-"));
     await writeFile(join(directory, "add.tex"), latex);
     stage = "compile";
-    await compile("tectonic", ["--untrusted", "--reruns", "2", "add.tex"], {
+    const tectonicArgs = [
+      "--untrusted",
+      ...(process.env.SAGE_TECTONIC_ONLY_CACHED === "1" ? ["--only-cached"] : []),
+      "--reruns",
+      "2",
+      "add.tex",
+    ];
+    await compile("tectonic", tectonicArgs, {
       cwd: directory, timeout: 105_000, killSignal: "SIGKILL", maxBuffer: 512 * 1024, signal: request.signal,
     });
     stage = "storage";
-    const pdf = await readFile(join(directory, "add.pdf"));
-    const name = (model.snapshot.repository.split("/").at(-1) || "repository").replace(/[^a-z0-9_-]/gi, "-").slice(0, 100);
+    const pdf = new Uint8Array(await readFile(join(directory, "add.pdf")));
+    cachePdf(cacheKey, pdf);
     return new Response(new Uint8Array(pdf), { headers: {
       ...headers, "Content-Type": "application/pdf",
       "Content-Disposition": `attachment; filename="sage-add-${name}.pdf"`,

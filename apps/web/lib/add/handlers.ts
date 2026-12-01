@@ -88,6 +88,7 @@ async function parseReviewBody(request: Request): Promise<{ expectedRevision: nu
 }
 
 export function createAddHandlers(deps: AddHandlerDependencies) {
+  const inFlightGenerate = new Map<string, Promise<void>>();
   async function authorize(request: Request, analysisId: string): Promise<AuthorizationResult> {
     if (!ID.test(analysisId)) return { response: failure("INVALID_INPUT", "ID analisis tidak valid.", 400) };
     const session = await deps.readSession(request);
@@ -121,29 +122,44 @@ export function createAddHandlers(deps: AddHandlerDependencies) {
         if (!body) return failure("INVALID_INPUT", "Permintaan Generate ADD tidak valid.", 400);
         const existing = await deps.readBaseline(auth.session.userId, analysisId);
         if (existing) return json({ data: { ...existing, analysisId, accountKey: auth.session.githubUserId, created: false } });
-        const inputs = await deps.readInputs(auth.session.userId, analysisId);
-        if (!inputs) return failure("ADD_NOT_READY", "Hasil analisis tidak dapat diakses dari sesi ini.", 409, "Buka progres analisis dari riwayat akun yang aktif.");
-        if (inputs.semantic.sourceCkgHash !== inputs.ckgHash || inputs.semantic.snapshot.commitSha !== inputs.ckg.snapshot.commitSha) throw new AddSourceError("ADD_SOURCE_MISMATCH");
-        let model: ReturnType<typeof buildAddBaseline>;
-        try { model = buildAddBaseline({ ccm: inputs.ckg, semantic: inputs.semantic, sourceCkgHash: inputs.ckgHash }); }
-        catch { return failure("ADD_PROJECTION_FAILED", "SAGE gagal menyusun bagian ADD dari model yang tersimpan.", 500, "Buka Code Knowledge untuk melihat hasil analisis. Sertakan ID permintaan saat melaporkan."); }
-        if (!model.elements.some(element => element.evidence.length)) throw new AddSourceError("ADD_NO_EVIDENCE");
-        if (body.allowLlm) {
-          const result = await enrichAddNarrative({ model, env: deps.env, signal: request.signal });
-          model = { ...result.model, generation: { ...result.model.generation, llmOutcome: result.outcome } };
-        } else model = { ...model, generation: { ...model.generation, llmOutcome: "not-requested" } };
-        let saved: Awaited<ReturnType<AddHandlerDependencies["saveBaseline"]>>;
-        try { saved = await deps.saveBaseline({ ownerUserId: auth.session.userId, analysisId, model }); }
-        catch (cause) {
-          if (cause instanceof AddSourceError) return cause.response();
-          return failure("ADD_SAVE_UNAVAILABLE", "Dokumen berhasil disusun, tetapi penyimpanan hasil gagal.", 503, "Jalankan Generate ADD lagi dari halaman ini.");
+        const flightKey = `${auth.session.userId}:${analysisId}`;
+        const pending = inFlightGenerate.get(flightKey);
+        if (pending) {
+          await pending;
+          const afterPending = await deps.readBaseline(auth.session.userId, analysisId);
+          if (afterPending) return json({ data: { ...afterPending, analysisId, accountKey: auth.session.githubUserId, created: false } });
         }
-        if (!saved.created) {
-          const current = await deps.readBaseline(auth.session.userId, analysisId);
-          if (!current) return failure("ADD_UNAVAILABLE", "Baseline ADD sementara tidak dapat dibaca.", 503);
-          return json({ data: { ...current, analysisId, accountKey: auth.session.githubUserId, created: false } });
+        let finishFlight: (() => void) | undefined;
+        const flight = new Promise<void>(resolve => { finishFlight = resolve; });
+        inFlightGenerate.set(flightKey, flight);
+        try {
+          const inputs = await deps.readInputs(auth.session.userId, analysisId);
+          if (!inputs) return failure("ADD_NOT_READY", "Hasil analisis tidak dapat diakses dari sesi ini.", 409, "Buka progres analisis dari riwayat akun yang aktif.");
+          if (inputs.semantic.sourceCkgHash !== inputs.ckgHash || inputs.semantic.snapshot.commitSha !== inputs.ckg.snapshot.commitSha) throw new AddSourceError("ADD_SOURCE_MISMATCH");
+          let model: ReturnType<typeof buildAddBaseline>;
+          try { model = buildAddBaseline({ ccm: inputs.ckg, semantic: inputs.semantic, sourceCkgHash: inputs.ckgHash }); }
+          catch { return failure("ADD_PROJECTION_FAILED", "SAGE gagal menyusun bagian ADD dari model yang tersimpan.", 500, "Buka Code Knowledge untuk melihat hasil analisis. Sertakan ID permintaan saat melaporkan."); }
+          if (!model.elements.some(element => element.evidence.length)) throw new AddSourceError("ADD_NO_EVIDENCE");
+          if (body.allowLlm) {
+            const result = await enrichAddNarrative({ model, env: deps.env, signal: request.signal });
+            model = { ...result.model, generation: { ...result.model.generation, llmOutcome: result.outcome } };
+          } else model = { ...model, generation: { ...model.generation, llmOutcome: "not-requested" } };
+          let saved: Awaited<ReturnType<AddHandlerDependencies["saveBaseline"]>>;
+          try { saved = await deps.saveBaseline({ ownerUserId: auth.session.userId, analysisId, model }); }
+          catch (cause) {
+            if (cause instanceof AddSourceError) return cause.response();
+            return failure("ADD_SAVE_UNAVAILABLE", "Dokumen berhasil disusun, tetapi penyimpanan hasil gagal.", 503, "Jalankan Generate ADD lagi dari halaman ini.");
+          }
+          if (!saved.created) {
+            const current = await deps.readBaseline(auth.session.userId, analysisId);
+            if (!current) return failure("ADD_UNAVAILABLE", "Baseline ADD sementara tidak dapat dibaca.", 503);
+            return json({ data: { ...current, analysisId, accountKey: auth.session.githubUserId, created: false } });
+          }
+          return json({ data: { ...saved, analysisId, revision: 0, overlay: emptyAddReviewOverlay(), accountKey: auth.session.githubUserId, generated: true } }, saved.created ? 201 : 200);
+        } finally {
+          if (inFlightGenerate.get(flightKey) === flight) inFlightGenerate.delete(flightKey);
+          finishFlight?.();
         }
-        return json({ data: { ...saved, analysisId, revision: 0, overlay: emptyAddReviewOverlay(), accountKey: auth.session.githubUserId, generated: true } }, saved.created ? 201 : 200);
       } catch (cause) {
         if (cause instanceof AddSourceError) return cause.response();
         return failure("ADD_GENERATION_FAILED", "Layanan gagal menyiapkan data untuk membuat ADD.", 503, "Coba generate lagi. Jika terulang, sertakan ID permintaan saat melaporkan.");

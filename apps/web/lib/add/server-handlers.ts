@@ -6,12 +6,12 @@ import type { CcmV1 } from "@sage/contracts";
 import type { SemanticModel } from "../../../../packages/documents/src/semantic/model.ts";
 
 const digest = (value: string) => createHash("sha256").update(value, "utf8").digest("hex");
-const db = database();
 
 export const addHandlers = createAddHandlers({
   env: process.env,
   readSession: readAnalysisSession,
   readInputs: async (ownerUserId, analysisId) => {
+    const db = database();
     const row = await db.analysis.findFirst({
       where: { id: analysisId, ownerUserId, deletionRequestedAt: null },
       select: { status: true, graphBundle: { select: { canonicalContent: true, contentHash: true } } },
@@ -38,14 +38,14 @@ export const addHandlers = createAddHandlers({
     return { ckg: ccm as CcmV1, ckgHash: bundle.contentHash, semantic: semantic.model as SemanticModel };
   },
   readBaseline: async (ownerUserId, analysisId) => {
-    try { return await readAddBaseline(db, ownerUserId, analysisId); }
+    try { return await readAddBaseline(database(), ownerUserId, analysisId); }
     catch (cause) {
       if (cause instanceof AddBaselineIntegrityError) throw new AddSourceError("ADD_STORED_MODEL_INVALID");
       throw cause;
     }
   },
   saveBaseline: async input => {
-    try { return await saveAddBaseline(db, input); }
+    try { return await saveAddBaseline(database(), input); }
     catch (cause) {
       if (cause instanceof AddBaselineIntegrityError) throw new AddSourceError("ADD_STORED_MODEL_INVALID");
       if (cause instanceof AddBaselineSizeError) throw new AddSourceError("ADD_DOCUMENT_TOO_LARGE");
@@ -53,5 +53,5 @@ export const addHandlers = createAddHandlers({
       throw cause;
     }
   },
-  saveRevision: input => saveAddRevision(db, input),
+  saveRevision: input => saveAddRevision(database(), input),
 });

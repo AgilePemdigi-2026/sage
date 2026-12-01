@@ -61,13 +61,23 @@ RUN npm ci --omit=dev --workspace @sage/worker --include-workspace-root=false --
 
 FROM node-base AS latex-engine
 ARG TARGETARCH
-RUN case "$TARGETARCH" in amd64) arch=x86_64 ;; arm64) arch=aarch64 ;; *) exit 1 ;; esac \
-    && node -e 'fetch(process.argv[1]).then(async r => { if (!r.ok) throw new Error(String(r.status)); require("fs").writeFileSync("/tmp/tectonic.tar.gz", Buffer.from(await r.arrayBuffer())); })' "https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.15.0/tectonic-0.15.0-${arch}-unknown-linux-musl.tar.gz" \
-    && tar -xzf /tmp/tectonic.tar.gz -C /usr/local/bin tectonic
+RUN case "$TARGETARCH" in \
+      amd64) arch=x86_64; sha=dfb82876f2986862996e564fa507a9e576e0c1e3bee63c2c1bd677c2543e6407 ;; \
+      arm64) arch=aarch64; sha=1f59f9fb8eb65e8ba18658fc9016767e7d3e12488ded8b8fffa34254e51ce42c ;; \
+      *) exit 1 ;; \
+    esac \
+    && node -e 'const c=require("crypto"),f=require("fs"); fetch(process.argv[1]).then(async r => { if (!r.ok) throw new Error(String(r.status)); const buf=Buffer.from(await r.arrayBuffer()); const got=c.createHash("sha256").update(buf).digest("hex"); if (got !== process.argv[2]) throw new Error("SHA256 mismatch: "+got); f.writeFileSync("/tmp/tectonic.tar.gz", buf); })' "https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.15.0/tectonic-0.15.0-${arch}-unknown-linux-musl.tar.gz" "$sha" \
+    && tar -xzf /tmp/tectonic.tar.gz -C /usr/local/bin tectonic \
+    && rm -f /tmp/tectonic.tar.gz \
+    && mkdir -p /tmp/tectonic-warm /tectonic-cache \
+    && printf '\\documentclass[11pt,a4paper]{article}\n\\PassOptionsToPackage{table}{xcolor}\n\\usepackage[utf8]{inputenc}\n\\usepackage[T1]{fontenc}\n\\usepackage[indonesian]{babel}\n\\usepackage{newtxtext,newtxmath}\n\\usepackage{geometry,fancyhdr,titlesec,tocloft,longtable,array,booktabs,seqsplit,tikz,caption,hyperref}\n\\begin{document}\nWarmup\n\\end{document}\n' > /tmp/tectonic-warm/warm.tex \
+    && XDG_CACHE_HOME=/tectonic-cache /usr/local/bin/tectonic --untrusted --outdir /tmp/tectonic-warm /tmp/tectonic-warm/warm.tex \
+    && rm -rf /tmp/tectonic-warm
 
 FROM node-base AS web
 COPY --from=latex-engine /usr/local/bin/tectonic /usr/local/bin/tectonic
-ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
+COPY --from=latex-engine --chown=node:node /tectonic-cache/Tectonic /home/node/.cache/Tectonic
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000 SAGE_TECTONIC_ONLY_CACHED=1
 COPY --from=build --chown=node:node /app/apps/web/.next/standalone /app
 COPY --from=build --chown=node:node /app/apps/web/.next/static /app/apps/web/.next/static
 COPY --from=build --chown=node:node /app/apps/web/public /app/apps/web/public
