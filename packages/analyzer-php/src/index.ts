@@ -828,6 +828,30 @@ async function analyze(input: ReferenceAnalysisInput, includeReferences: boolean
     const parserVersions = new Set<string>();
     const phpVersions = new Set<string>();
     const parsedFiles = new Map<string, PhpParseResult>();
+    const preParsed = new Map<string, { ok: true; value: PhpParseResult } | { ok: false; error: unknown }>();
+    const phpQueue: Array<[string, Uint8Array]> = [];
+    for (const [path, bytes] of sourceEntries) {
+      if (!safePath(path)) return failed("CCM_FILE_PATH_INVALID");
+      if (!path.toLowerCase().endsWith(".php")) continue;
+      try { UTF8.decode(bytes); phpQueue.push([path, bytes]); } catch { /* handled deterministically below */ }
+    }
+    const PHP_PARSE_CONCURRENCY = phpQueue.length <= 4 ? 1 : 4;
+    let queueIndex = 0;
+    const runPhpWorker = async () => {
+      while (queueIndex < phpQueue.length) {
+        input.signal?.throwIfAborted();
+        const item = phpQueue[queueIndex++];
+        if (!item) break;
+        const [path, bytes] = item;
+        try {
+          preParsed.set(path, { ok: true, value: await parseWithPhp(bytes, input.signal) });
+        } catch (error) {
+          if (input.signal?.aborted) throw error;
+          preParsed.set(path, { ok: false, error });
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(PHP_PARSE_CONCURRENCY, phpQueue.length) }, runPhpWorker));
     let processedCount = 0;
     let failedCount = 0;
 
@@ -851,11 +875,9 @@ async function analyze(input: ReferenceAnalysisInput, includeReferences: boolean
         continue;
       }
 
-      let parsed: PhpParseResult;
-      try {
-        parsed = await parseWithPhp(bytes, input.signal);
-      } catch (error) {
-        if (input.signal?.aborted) input.signal.throwIfAborted();
+      const pre = preParsed.get(path);
+      if (!pre || !pre.ok) {
+        const error = pre && !pre.ok ? pre.error : new Error("PHP_PARSER_UNAVAILABLE");
         const code = error instanceof Error && error.message === "PHP_PARSER_INVALID_RESPONSE"
           ? "PHP_PARSER_INVALID_RESPONSE"
           : "PHP_PARSER_UNAVAILABLE";
@@ -865,6 +887,7 @@ async function analyze(input: ReferenceAnalysisInput, includeReferences: boolean
         failedCount += 1;
         continue;
       }
+      const parsed = pre.value;
 
       parserVersions.add(parsed.parserVersion);
       phpVersions.add(parsed.phpVersion);

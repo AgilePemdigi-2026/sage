@@ -123,8 +123,12 @@ export function buildAddBaseline(input: { ccm: CcmV1; semantic: SemanticModel; s
           label: "assigned internal behavior", origin: "source", confidence: "indicated", reason: "A source-level handler or module is assigned to the most specific unique Compose build context supported by its evidence; deployment is not inferred from source location alone.", evidence: uniqueEvidence(node.evidence), review: "unreviewed" });
         if (node.featureId) {
           const serviceId = id("service", node.featureId);
+          const realizationEvidence = uniqueEvidence([...node.evidence, ...(semanticFeatures.get(node.featureId)?.evidence ?? [])]);
           addRelationship({ id: id("realization", `${componentId}:${serviceId}`), type: "RealizationRelationship", sourceId: componentId, targetId: serviceId,
-            label: "realizes feature service", origin: "source", confidence: "indicated", reason: "The semantic extractor groups this internal source behavior with the feature entry point; the ArchiMate realization is indicated and should be reviewed.", evidence: uniqueEvidence([...node.evidence, ...(semanticFeatures.get(node.featureId)?.evidence ?? [])]), review: "unreviewed" });
+            label: "realizes feature service", origin: "source", confidence: "indicated", reason: "The semantic extractor groups this internal source behavior with the feature entry point; the ArchiMate realization is indicated and should be reviewed.", evidence: realizationEvidence, review: "unreviewed" });
+          // ArchiMate 3.2 Section 5.6 derivation: Component --Assignment--> Function --Realization--> Service derives Component --Realization--> Service.
+          addRelationship({ id: id("realization", `${ownerId}:${serviceId}`), type: "RealizationRelationship", sourceId: ownerId, targetId: serviceId,
+            label: "realizes application service", origin: "source", confidence: "indicated", reason: "Derived under ArchiMate 3.2 Section 5.6 from the component's assigned application function realizing this feature service; runtime deployment is not inferred.", evidence: realizationEvidence, review: "unreviewed" });
         }
       }
       continue;
@@ -181,8 +185,10 @@ export function buildAddBaseline(input: { ccm: CcmV1; semantic: SemanticModel; s
       reason = `${edge.reason} Feature membership groups this interface with the service; this assignment is an indicated ArchiMate projection, not a claim of runtime publication.`;
     } else if (sourceNode?.kind === "step" && targetNode?.kind === "component" &&
       elements.get(sourceId)?.type === "ApplicationInterface" && elements.get(targetId)?.type === "ApplicationFunction") {
-      type = "TriggeringRelationship";
-      reason = `${edge.reason} The source statically links this declared request interface to its handler; runtime reachability is not inferred.`;
+      // ArchiMate 3.2 Appendix B: Active Structure (ApplicationInterface) -> Behavior (ApplicationFunction)
+      // uses FlowRelationship (Triggering is only valid between Behavior elements).
+      type = "FlowRelationship";
+      reason = `${edge.reason} The source statically links this declared request interface to its handler function (ArchiMate 3.2 Flow); runtime reachability is not inferred.`;
     } else if (sourceNode?.kind === "component" && targetNode?.kind === "component" &&
       elements.get(sourceId)?.type === "ApplicationFunction" && elements.get(targetId)?.type === "ApplicationFunction") {
       type = "TriggeringRelationship"; label = "triggers internal behavior";
@@ -208,6 +214,52 @@ export function buildAddBaseline(input: { ccm: CcmV1; semantic: SemanticModel; s
         reason: "The route is listed as an entry point of this extracted feature group; this is an indicated assignment, not evidence of runtime publication.",
         evidence: uniqueEvidence([...feature.evidence, ...entry.evidence]), review: "unreviewed" });
     }
+  }
+
+  // Strengthen ADD with exact CKG CALLS edges: when an extracted ApplicationFunction
+  // resides in a file/symbol that has an Exact CKG CALLS edge to another extracted
+  // ApplicationFunction in a different file, emit a proven TriggeringRelationship.
+  const ccmNodeById = new Map(input.ccm.nodes.map(node => [node.id, node]));
+  const functionsByFile = new Map<string, AddElement[]>();
+  for (const element of elements.values()) {
+    if (element.type !== "ApplicationFunction") continue;
+    for (const span of element.evidence) {
+      const list = functionsByFile.get(span.filePath) ?? [];
+      if (!list.some(item => item.id === element.id)) list.push(element);
+      functionsByFile.set(span.filePath, list);
+    }
+  }
+  const existingTriggerPairs = new Set(
+    [...relationships.values()]
+      .filter(edge => edge.type === "TriggeringRelationship")
+      .map(edge => `${edge.sourceId}\0${edge.targetId}`),
+  );
+  for (const edge of input.ccm.edges) {
+    if (edge.kind !== "CALLS" || edge.resolution !== "Exact" || !edge.evidence.length) continue;
+    const srcNode = ccmNodeById.get(edge.sourceId);
+    const dstNode = ccmNodeById.get(edge.targetId);
+    if (!srcNode?.filePath || !dstNode?.filePath || srcNode.filePath === dstNode.filePath) continue;
+    const srcFns = functionsByFile.get(srcNode.filePath);
+    const dstFns = functionsByFile.get(dstNode.filePath);
+    if (!srcFns?.length || !dstFns?.length) continue;
+    const srcFn = srcFns.length === 1 ? srcFns[0]! : srcFns.find(fn => srcNode.location && fn.evidence.some(s => s.filePath === srcNode.filePath && s.startLine <= srcNode.location!.startLine && s.endLine >= srcNode.location!.endLine));
+    const dstFn = dstFns.length === 1 ? dstFns[0]! : dstFns.find(fn => dstNode.location && fn.evidence.some(s => s.filePath === dstNode.filePath && s.startLine <= dstNode.location!.startLine && s.endLine >= dstNode.location!.endLine));
+    if (!srcFn || !dstFn || srcFn.id === dstFn.id) continue;
+    const pairKey = `${srcFn.id}\0${dstFn.id}`;
+    if (existingTriggerPairs.has(pairKey)) continue;
+    existingTriggerPairs.add(pairKey);
+    addRelationship({
+      id: id("ckg-trigger", `${srcFn.id}:${dstFn.id}:${edge.id}`),
+      type: "TriggeringRelationship",
+      sourceId: srcFn.id,
+      targetId: dstFn.id,
+      label: `calls ${dstNode.name} (CKG)`,
+      origin: "source",
+      confidence: "proven",
+      reason: `Resolved statically by the Code Knowledge Graph (${srcNode.qualifiedName} -> ${dstNode.qualifiedName}) with Exact call-site evidence.`,
+      evidence: uniqueEvidence(edge.evidence),
+      review: "unreviewed",
+    });
   }
 
   const dataElements = [...elements.values()].filter(element => element.type === "DataObject").sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
@@ -243,10 +295,17 @@ export function buildAddBaseline(input: { ccm: CcmV1; semantic: SemanticModel; s
   const dataViewEdges = links.filter(edge => edge.type === "AssociationRelationship" &&
     elements.get(edge.sourceId)?.type === "DataObject" && elements.get(edge.targetId)?.type === "DataObject");
   const applicationViewEdges = links.filter(edge => applicationViewElementIds.has(edge.sourceId) && applicationViewElementIds.has(edge.targetId));
+  const ckgMetrics = {
+    filesProcessed: input.ccm.files.filter(file => file.status === "processed").length,
+    filesFailed: input.ccm.files.filter(file => file.status === "failed").length,
+    nodes: input.ccm.nodes.length,
+    exactEdges: input.ccm.edges.filter(edge => edge.resolution === "Exact").length,
+    unresolvedEdges: input.ccm.edges.filter(edge => edge.resolution === "Unresolved").length,
+  };
   const model: AddBaselineModel = {
     schemaVersion: ADD_BASELINE_SCHEMA, archimateVersion: ARCHIMATE_PROFILE_VERSION, snapshot: structuredClone(input.ccm.snapshot),
     generation: { extractorVersion: input.semantic.extractorVersion, llmOutcome: "not-requested", llmModel: null },
-    sourceCkgHash: input.sourceCkgHash, elements: [...elements.values()].sort((a, b) => a.id.localeCompare(b.id)),
+    sourceCkgHash: input.sourceCkgHash, ckgMetrics, elements: [...elements.values()].sort((a, b) => a.id.localeCompare(b.id)),
     relationships: links.sort((a, b) => a.id.localeCompare(b.id)),
     catalogs: {
       dataEntities: dataElements.map(element => ({ elementId: element.id, owner: null, description: element.description })),

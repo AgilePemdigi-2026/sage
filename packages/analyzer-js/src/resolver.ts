@@ -186,10 +186,30 @@ function declarationFor(node: ts.Node, context: FileContext, offsets: Uint32Arra
   const candidates = context.declarationsBySpan.get(key(context.path, offsets[node.getStart(context.sourceFile)]!, offsets[node.end]!)) ?? [];
   return candidates.find(candidate => candidate.kind === kind) ?? null;
 }
+const edgeIdsCache = new WeakMap<CcmV1, Set<string>>();
+const nodeIdsCache = new WeakMap<CcmV1, Set<string>>();
+function edgeIdsFor(ccm: CcmV1): Set<string> {
+  let ids = edgeIdsCache.get(ccm);
+  if (!ids) {
+    ids = new Set(ccm.edges.map(edge => edge.id));
+    edgeIdsCache.set(ccm, ids);
+  }
+  return ids;
+}
+function nodeIdsFor(ccm: CcmV1): Set<string> {
+  let ids = nodeIdsCache.get(ccm);
+  if (!ids) {
+    ids = new Set(ccm.nodes.map(node => node.id));
+    nodeIdsCache.set(ccm, ids);
+  }
+  return ids;
+}
 function addEdge(ccm: CcmV1, from: CcmNode, to: CcmNode, kind: EdgeKind, evidence: EvidenceSpan, reason: UnresolvedReason | null): void {
   const resolution = reason === null ? "Exact" : "Unresolved";
   const id = createEdgeId({ snapshotSha: ccm.snapshot.commitSha, sourceId: from.id, targetId: to.id, kind, resolution, evidence: [evidence], unresolvedReason: reason });
-  if (ccm.edges.some(edge => edge.id === id)) return;
+  const ids = edgeIdsFor(ccm);
+  if (ids.has(id)) return;
+  ids.add(id);
   ccm.edges.push({ id, sourceId: from.id, targetId: to.id, kind, resolution, evidence: [evidence], unresolvedReason: reason });
 }
 function addUnresolved(ccm: CcmV1, from: CcmNode, kind: EdgeKind, evidence: EvidenceSpan, expression: string, reason: UnresolvedReason): void {
@@ -200,7 +220,11 @@ function addUnresolved(ccm: CcmV1, from: CcmNode, kind: EdgeKind, evidence: Evid
     filePath: null, location: null, parentId: null, origin: "unresolved", signature: null,
     attributes: { observedExpression: expression.slice(0, 512), reason },
   };
-  if (!ccm.nodes.some(node => node.id === target.id)) ccm.nodes.push(target);
+  const ids = nodeIdsFor(ccm);
+  if (!ids.has(target.id)) {
+    ids.add(target.id);
+    ccm.nodes.push(target);
+  }
   addEdge(ccm, from, target, kind, evidence, reason);
 }
 function moduleCandidates(resolved: string): string[] {
@@ -473,6 +497,19 @@ function collectDeclarations(context: FileContext, offsets: Uint32Array): void {
 }
 function setupContexts(ccm: CcmV1, sources: Readonly<Record<string, Uint8Array>>, configs: Map<string, ResolverConfig>): Map<string, FileContext> {
   const contexts = new Map<string, FileContext>();
+  const sourceNodesByPath = new Map<string, CcmNode[]>();
+  const rootByPath = new Map<string, CcmNode>();
+  for (const node of ccm.nodes) {
+    if (!node.filePath) continue;
+    if (node.origin === "source") {
+      const bucket = sourceNodesByPath.get(node.filePath);
+      if (bucket) bucket.push(node);
+      else sourceNodesByPath.set(node.filePath, [node]);
+    }
+    if (node.kind === "Module" && node.qualifiedName === node.filePath && !rootByPath.has(node.filePath)) {
+      rootByPath.set(node.filePath, node);
+    }
+  }
   for (const file of ccm.files) {
     if (file.status !== "processed") continue;
     const kind = sourceKind(file.path);
@@ -483,9 +520,9 @@ function setupContexts(ccm: CcmV1, sources: Readonly<Record<string, Uint8Array>>
     const offsets = byteMap(source);
     const fileSha256 = sha256(bytes);
     const sourceFile = ts.createSourceFile(file.path, source, ts.ScriptTarget.Latest, true, kind.scriptKind);
-    const root = ccm.nodes.find(node => node.kind === "Module" && node.filePath === file.path && node.qualifiedName === file.path);
+    const root = rootByPath.get(file.path);
     if (!root) continue;
-    const nodes = ccm.nodes.filter(node => node.filePath === file.path && node.origin === "source");
+    const nodes = sourceNodesByPath.get(file.path) ?? [];
     const declarationsBySpan = new Map<string, CcmNode[]>();
     for (const node of nodes) if (node.location && ["Class", "Interface", "Function", "Method", "Property", "Module"].includes(node.kind)) {
       const spanKey = key(file.path, node.location.startByte, node.location.endByte);

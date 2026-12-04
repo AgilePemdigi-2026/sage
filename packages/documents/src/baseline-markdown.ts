@@ -163,6 +163,7 @@ export function createAddMarkdown(model: AddBaselineModel, overlay: AddReviewOve
   out.push("## Source and analysis notes", "",
     "| Item | Value |", "| --- | --- |",
     `| Source CKG SHA-256 | ${model.sourceCkgHash} |`,
+    ...(model.ckgMetrics ? [`| CKG source basis | ${cell(`${model.ckgMetrics.filesProcessed} files processed${model.ckgMetrics.filesFailed ? ` (${model.ckgMetrics.filesFailed} failed)` : ""}, ${model.ckgMetrics.nodes} AST nodes, ${model.ckgMetrics.exactEdges} Exact / ${model.ckgMetrics.unresolvedEdges} Unresolved edges`)} |`] : []),
     `| ADD model SHA-256 | ${modelHash} |`,
     `| Analyzer version | ${cell(model.generation.extractorVersion)} |`,
     `| Narrative assistance | ${cell(model.generation.llmOutcome + (model.generation.llmModel ? " · " + model.generation.llmModel : ""))} |`, "",

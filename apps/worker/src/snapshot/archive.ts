@@ -56,6 +56,25 @@ const SAFE_MESSAGES: Record<string, string> = {
   UNSUPPORTED_ENTRY: "Snapshot archive contains an unsupported entry type.",
 };
 
+const SKIPPABLE_BINARY_ASSET_EXTENSIONS = new Set([
+  ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".tif", ".tiff", ".avif", ".heic",
+  ".mp4", ".mov", ".avi", ".mkv", ".webm", ".flv", ".wmv", ".m4v",
+  ".mp3", ".wav", ".ogg", ".flac", ".aac", ".m4a",
+  ".woff", ".woff2", ".ttf", ".eot", ".otf",
+  ".pdf", ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar",
+  ".pt", ".pth", ".onnx", ".bin", ".h5", ".hdf5", ".pkl", ".pickle", ".safetensors", ".joblib",
+  ".npy", ".npz", ".parquet", ".feather", ".arrow", ".model", ".weights",
+  ".apk", ".ipa", ".exe", ".dll", ".so", ".dylib", ".wasm", ".pyc", ".pyo", ".class", ".jar", ".war",
+  ".sqlite", ".sqlite3", ".db", ".xlsx", ".xls", ".docx", ".pptx", ".psd", ".ai", ".sketch", ".fig",
+  ".glb", ".gltf", ".obj", ".fbx",
+]);
+
+function isSkippableBinaryAsset(relativePath: string): boolean {
+  const dot = relativePath.lastIndexOf(".");
+  if (dot < 0 || dot < relativePath.lastIndexOf("/")) return false;
+  return SKIPPABLE_BINARY_ASSET_EXTENSIONS.has(relativePath.slice(dot).toLowerCase());
+}
+
 export class SnapshotArchiveError extends Error {
   readonly code: string;
 
@@ -254,6 +273,9 @@ export async function parseSnapshotArchive(
   });
 
   extractor.on("entry", (header, entry, next) => {
+    // Prevent unhandled 'error' crashes when extractor.destroy(err) aborts an
+    // undrained entry stream (e.g. on FILE_COUNT_LIMIT or EXTRACTED_TOO_LARGE).
+    (entry as unknown as NodeJS.EventEmitter).on("error", () => undefined);
     try {
       ensureActive();
     } catch (error) {
@@ -299,6 +321,17 @@ export async function parseSnapshotArchive(
 
     if (isDirectory) {
       if (!(await entry[Symbol.asyncIterator]().next()).done) throw fail("MALFORMED_ARCHIVE");
+      return;
+    }
+
+    if (relativePath !== null && isSkippableBinaryAsset(relativePath)) {
+      let skippedBytes = 0;
+      for await (const chunkValue of entry) {
+        ensureActive();
+        skippedBytes += Buffer.isBuffer(chunkValue) ? chunkValue.byteLength : chunkValue.byteLength;
+        if (skippedBytes > declaredSize) throw fail("MALFORMED_ARCHIVE");
+      }
+      if (skippedBytes !== declaredSize) throw fail("MALFORMED_ARCHIVE");
       return;
     }
 

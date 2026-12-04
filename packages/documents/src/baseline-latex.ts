@@ -90,7 +90,7 @@ function diagramNodeLabel(element: AddElement): string {
 function relationshipNotation(type: AddRelationship["type"]): string {
   switch (type) {
     case "CompositionRelationship": return "{Diamond[fill=gray!80!black]}-";
-    case "AssignmentRelationship": return "{Circle[fill=gray!80!black]}-";
+    case "AssignmentRelationship": return "{Circle[fill=gray!80!black]}-{Stealth[open]}";
     case "RealizationRelationship": return "dashed,-{Triangle[open]}";
     case "ServingRelationship": return "-{Stealth[open]}";
     case "AccessRelationship": return "densely dotted,-{Stealth[open]}";
@@ -212,10 +212,16 @@ function renderDiagramPages(viewModel: CoreBaselineView, view: BaselineViewName)
   const viewTitle = view === "dataStructure" ? "ArchiMate Information Structure Viewpoint" : "ArchiMate Application Cooperation Viewpoint";
   return [
     "\\Needspace{12cm}", "\\begin{center}",
-    "\\begin{tikzpicture}[x=1cm,y=1cm,appcomponentnode/.style={draw=blue!65!black,fill=blue!6,rectangle,align=center,text width=3.15cm,minimum height=0.95cm,inner sep=5pt,font=\\small},appfunctionnode/.style={draw=blue!65!black,fill=blue!6,rectangle,rounded corners=4pt,align=center,text width=3.15cm,minimum height=0.95cm,inner sep=5pt,font=\\small},appservicenode/.style={draw=blue!65!black,fill=blue!6,rectangle,rounded corners=4pt,align=center,text width=3.15cm,minimum height=0.95cm,inner sep=5pt,font=\\small},appinterfacenode/.style={draw=blue!65!black,fill=blue!6,rectangle,align=center,text width=3.15cm,minimum height=0.95cm,inner sep=5pt,font=\\small},datanode/.style={draw=blue!65!black,fill=blue!6,rectangle,align=center,text width=3.15cm,minimum height=0.95cm,inner sep=5pt,font=\\small},>=Stealth]",
+    "\\sbox0{\\begin{tikzpicture}[x=1cm,y=1cm," +
+      "appcomponentnode/.style={draw=blue!65!black,fill=blue!6,rectangle,align=center,text width=3.15cm,minimum height=1.05cm,inner sep=5pt,font=\\small,append after command={\\pgfextra{\\path[draw=blue!65!black,line width=0.5pt] (\\tikzlastnode.north east) ++(-0.34,-0.12) rectangle ++(0.22,-0.22) (\\tikzlastnode.north east) ++(-0.39,-0.16) rectangle ++(0.08,-0.05) (\\tikzlastnode.north east) ++(-0.39,-0.25) rectangle ++(0.08,-0.05);}}}," +
+      "appfunctionnode/.style={draw=blue!65!black,fill=blue!6,rectangle,rounded corners=4pt,align=center,text width=3.15cm,minimum height=1.05cm,inner sep=5pt,font=\\small}," +
+      "appservicenode/.style={draw=blue!65!black,fill=blue!6,rectangle,rounded corners=11pt,align=center,text width=3.15cm,minimum height=1.05cm,inner sep=5pt,font=\\small}," +
+      "appinterfacenode/.style={draw=blue!65!black,fill=blue!6,rectangle,align=center,text width=3.15cm,minimum height=1.05cm,inner sep=5pt,font=\\small}," +
+      "datanode/.style={draw=blue!65!black,fill=blue!6,rectangle,align=center,text width=3.15cm,minimum height=1.05cm,inner sep=5pt,font=\\small,append after command={\\pgfextra{\\path[draw=blue!65!black,line width=0.5pt] ([yshift=-0.16cm]\\tikzlastnode.north west) -- ([yshift=-0.16cm]\\tikzlastnode.north east);}}}," +
+      ">=Stealth]",
     ...nodes,
     ...edges,
-    "\\end{tikzpicture}",
+    "\\end{tikzpicture}}\\ifdim\\wd0>\\linewidth\\resizebox{\\linewidth}{!}{\\usebox0}\\else\\usebox0\\fi",
     `\\par\\smallskip\\captionof{figure}{${viewTitle}}`,
     `\\label{fig:${view}-1}`,
     "\\end{center}",
@@ -370,6 +376,7 @@ export function createAddLatex(model: AddBaselineModel, overlay: AddReviewOverla
     table(["Item", "Value"], [
       ["Repository", tex(model.snapshot.repository)], ["Branch", tex(model.snapshot.branch ?? "Not recorded")],
       ["Source commit", breakableHash(model.snapshot.commitSha)], ["Source CKG SHA-256", breakableHash(model.sourceCkgHash)],
+      ...(model.ckgMetrics ? [["CKG source basis", tex(`${model.ckgMetrics.filesProcessed} files processed${model.ckgMetrics.filesFailed ? ` (${model.ckgMetrics.filesFailed} failed)` : ""}, ${model.ckgMetrics.nodes} AST nodes, ${model.ckgMetrics.exactEdges} Exact / ${model.ckgMetrics.unresolvedEdges} Unresolved edges`)]] : []),
       ["ADD model SHA-256", breakableHash(modelHash)],
       ["Analyzer version", tex(model.generation.extractorVersion)],
       ["Narrative assistance", tex(model.generation.llmOutcome + (model.generation.llmModel ? " · " + model.generation.llmModel : ""))],

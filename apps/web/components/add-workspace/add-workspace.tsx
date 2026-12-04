@@ -243,6 +243,13 @@ function diagramPositions(elements: AddElement[], relationships: AddRelationship
       ids.forEach((id, index) => positions.set(id, { x: marginX + level * xGap, y: 120 + (index - (ids.length - 1) / 2) * 145, level }));
     }
   }
+  if (positions.size > 0) {
+    const minY = Math.min(...[...positions.values()].map(point => point.y));
+    if (minY < 56) {
+      const shiftY = 56 - minY;
+      for (const [id, point] of positions) positions.set(id, { ...point, y: point.y + shiftY });
+    }
+  }
   const maxLevel = Math.max(0, ...[...positions.values()].map(point => point.level));
   const maxY = Math.max(0, ...[...positions.values()].map(point => point.y));
   return { positions, width: marginX * 2 + cardWidth + maxLevel * xGap, height: maxY + cardHeight + 65 };
@@ -296,7 +303,7 @@ function ViewDiagram({ model, view }: { model: AddBaselineModel; view: "dataStru
       const label = coreRelationshipLabel(edge);
       const marker = markerFor(edge.type);
       const markerStart = marker === "composition" || marker === "assignment" ? "url(#" + markerId(edge.type) + ")" : undefined;
-      const markerEnd = marker === "association" || marker === "composition" || marker === "assignment" ? undefined : "url(#" + markerId(edge.type) + ")";
+      const markerEnd = marker === "association" || marker === "composition" ? undefined : marker === "assignment" ? "url(#" + markerId("ServingRelationship") + ")" : "url(#" + markerId(edge.type) + ")";
       return <g key={edge.id} data-relationship-id={edge.id} data-confidence={edge.confidence} className={styles.edge + " " + styles["edge_" + marker]}>
         <path d={path} markerStart={markerStart} markerEnd={markerEnd} />
         {label ? <text x={(x1 + x2) / 2} y={(y1 + y2) / 2 - 12} textAnchor="middle" className={styles.edgeLabel}>{label}</text> : null}
@@ -309,10 +316,22 @@ function ViewDiagram({ model, view }: { model: AddBaselineModel; view: "dataStru
       const color = item.type === "DataObject" ? "data" : item.type === "ApplicationService" || item.type === "ApplicationFunction" ? "applicationBehavior" : "application";
       const lines = diagramNameLines(item.name);
       const nameStartY = position.y + (lines.length === 1 ? 66 : lines.length === 2 ? 56 : 46);
-      const rx = item.type === "ApplicationService" || item.type === "ApplicationFunction" ? 11 : 2;
+      const rx = item.type === "ApplicationService" ? 28 : item.type === "ApplicationFunction" ? 11 : 2;
+      const iconX = position.x + cardWidth - 26;
+      const iconY = position.y + 10;
+      const archimateGlyph = item.type === "DataObject"
+        ? <line x1={position.x} y1={position.y + 16} x2={position.x + cardWidth} y2={position.y + 16} stroke="#218bff" strokeWidth="1.2" />
+        : item.type === "ApplicationComponent"
+          ? <g stroke="#218bff" strokeWidth="1.2" fill="#fbfcfe" aria-hidden="true"><rect x={iconX + 4} y={iconY} width="12" height="14" rx="1" /><rect x={iconX} y={iconY + 3} width="6" height="3" /><rect x={iconX} y={iconY + 8} width="6" height="3" /></g>
+          : item.type === "ApplicationService"
+            ? <rect x={iconX} y={iconY + 2} width="16" height="9" rx="4.5" stroke="#218bff" strokeWidth="1.2" fill="#fbfcfe" aria-hidden="true" />
+            : item.type === "ApplicationInterface"
+              ? <g stroke="#218bff" strokeWidth="1.2" fill="#fbfcfe" aria-hidden="true"><line x1={iconX} y1={iconY + 6} x2={iconX + 7} y2={iconY + 6} /><circle cx={iconX + 11} cy={iconY + 6} r="4" /></g>
+              : <path d={`M ${iconX} ${iconY + 12} L ${iconX + 8} ${iconY + 2} L ${iconX + 16} ${iconY + 12} L ${iconX + 16} ${iconY + 16} L ${iconX + 8} ${iconY + 6} L ${iconX} ${iconY + 16} Z`} stroke="#218bff" strokeWidth="1.1" fill="#fbfcfe" aria-hidden="true" />;
       return <g key={item.id} className={styles["node_" + color]}>
         <rect x={position.x} y={position.y} width={cardWidth} height={cardHeight} rx={rx} />
-        <text x={position.x + cardWidth / 2} y={position.y + 25} textAnchor="middle" className={styles.diagramNodeType}>{elementTypeLabel(item.type).toUpperCase()}</text>
+        {archimateGlyph}
+        <text x={position.x + cardWidth / 2} y={item.type === "DataObject" ? position.y + 32 : position.y + 25} textAnchor="middle" className={styles.diagramNodeType}>{elementTypeLabel(item.type).toUpperCase()}</text>
         <text x={position.x + cardWidth / 2} y={nameStartY} textAnchor="middle" className={styles.diagramNodeName}>{lines.map((line, index) => <tspan key={item.id + ":" + index} x={position.x + cardWidth / 2} dy={index === 0 ? 0 : 22}>{line}</tspan>)}</text>
         <title>{item.name + (item.featureGroup ? " · " + item.featureGroup : "")}</title>
       </g>;
@@ -776,6 +795,15 @@ export function AddWorkspace({ analysisId, accountKey, context }: { analysisId: 
       <div className={doc.content}>
       {context ? documentHeader : null}
       <DocumentMetrics model={activeModel} />
+      {(context?.status === "COMPLETED_WITH_LIMITATIONS" || addAnalyzerCoverageNotes(activeModel).length > 0) ? <div className={`${styles.sectionCard} ${styles.templateNotice}`} role="note" data-print-hide>
+        <div className={styles.sectionTitle}>
+          <div>
+            <strong>Analisis selesai dengan batasan ({addAnalyzerCoverageNotes(activeModel).length} catatan cakupan)</strong>
+            <p>Dokumen ini hanya menampilkan elemen dan relasi yang terbukti dari source code yang berhasil diproses. Pola dinamis, framework yang belum didukung, atau file yang dikecualikan dicatat pada <a href="#source-notes">Source and analysis notes</a>.</p>
+          </div>
+          <span className={styles.templateStatus}>Dengan batasan</span>
+        </div>
+      </div> : null}
       <nav className={`${styles.contents} ${styles.printOnlyContents}`} aria-label="Phase C contents">
         <h2>Contents</h2>
         <ol className={styles.tocList}>{contents.map(item => <li className={item.level === 0 ? styles.tocDocument : item.level === 1 ? styles.tocGroup : styles.tocSection} key={item.id}><a href={`#${item.id}`}>{item.label}</a></li>)}</ol>
@@ -825,6 +853,7 @@ export function AddWorkspace({ analysisId, accountKey, context }: { analysisId: 
         <OverflowX className={styles.tableScroll} label="Source and analysis notes; geser untuk melihat kolom lain"><table><tbody>
           <tr><th scope="row">ADD model SHA-256</th><td><code>{visibleData!.modelHash}</code></td></tr>
           <tr><th scope="row">Source CKG SHA-256</th><td><code>{activeModel.sourceCkgHash}</code></td></tr>
+          {activeModel.ckgMetrics ? <tr><th scope="row">CKG source basis</th><td>{activeModel.ckgMetrics.filesProcessed} files processed{activeModel.ckgMetrics.filesFailed ? ` (${activeModel.ckgMetrics.filesFailed} failed)` : ""} · {activeModel.ckgMetrics.nodes} AST nodes · {activeModel.ckgMetrics.exactEdges} Exact / {activeModel.ckgMetrics.unresolvedEdges} Unresolved edges</td></tr> : null}
           <tr><th scope="row">Analyzer version</th><td>{activeModel.generation.extractorVersion}</td></tr>
           <tr><th scope="row">Narrative assistance</th><td>{activeModel.generation.llmOutcome}{activeModel.generation.llmModel ? " · " + activeModel.generation.llmModel : ""}</td></tr>
         </tbody></table></OverflowX>

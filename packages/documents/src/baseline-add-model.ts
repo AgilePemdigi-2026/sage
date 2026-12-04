@@ -46,6 +46,8 @@ export interface AddBaselineModel {
   generation: { extractorVersion: string; llmOutcome: "not-requested" | "used" | "unavailable" | "not-configured"; llmModel: string | null };
   snapshot: CcmV1["snapshot"];
   sourceCkgHash: string;
+  /** Optional CKG structural metrics surfaced in ADD notes to document static-analysis grounding. */
+  ckgMetrics?: { filesProcessed: number; filesFailed: number; nodes: number; exactEdges: number; unresolvedEdges: number };
   elements: AddElement[];
   relationships: AddRelationship[];
   catalogs: {
@@ -92,16 +94,33 @@ function isEvidence(value: unknown): value is EvidenceSpan {
     EVIDENCE_ROLES.includes(value.role as EvidenceSpan["role"]);
 }
 
+/**
+ * Validate allowed (relationship, source, target) triples strictly against
+ * The Open Group ArchiMate 3.2 Specification (Appendix B — Relationship Tables).
+ */
 export function archimatePairAllowed(type: ArchiMateRelationshipType, source: ArchiMateElementType, target: ArchiMateElementType): boolean {
   switch (type) {
-    case "CompositionRelationship": return source === "ApplicationComponent" && ["ApplicationComponent", "ApplicationInterface"].includes(target);
-    case "AssignmentRelationship": return ["ApplicationComponent", "ApplicationInterface"].includes(source) && ["ApplicationFunction", "ApplicationService"].includes(target);
-    case "ServingRelationship": return source === "ApplicationService" && ["ApplicationComponent", "ApplicationFunction", "ApplicationInterface", "ApplicationService"].includes(target);
-    case "RealizationRelationship": return ["ApplicationComponent", "ApplicationFunction"].includes(source) && target === "ApplicationService";
-    case "TriggeringRelationship": return ["ApplicationInterface", "ApplicationFunction", "ApplicationService"].includes(source) && ["ApplicationFunction", "ApplicationService"].includes(target);
-    case "AccessRelationship": return ["ApplicationFunction", "ApplicationService"].includes(source) && target === "DataObject";
-    case "FlowRelationship": return ["ApplicationComponent", "ApplicationService", "ApplicationInterface"].includes(source) && ["ApplicationComponent", "ApplicationService", "ApplicationInterface"].includes(target);
-    case "AssociationRelationship": return true;
+    case "CompositionRelationship":
+      return (source === "ApplicationComponent" && ["ApplicationComponent", "ApplicationInterface"].includes(target)) ||
+        (source === "DataObject" && target === "DataObject");
+    case "AssignmentRelationship":
+      return (source === "ApplicationComponent" && target === "ApplicationFunction") ||
+        (source === "ApplicationInterface" && target === "ApplicationService");
+    case "ServingRelationship":
+      return ["ApplicationService", "ApplicationInterface"].includes(source) &&
+        ["ApplicationComponent", "ApplicationFunction", "ApplicationInterface", "ApplicationService"].includes(target);
+    case "RealizationRelationship":
+      return ["ApplicationComponent", "ApplicationFunction"].includes(source) && target === "ApplicationService";
+    case "TriggeringRelationship":
+      return ["ApplicationFunction", "ApplicationService"].includes(source) &&
+        ["ApplicationFunction", "ApplicationService"].includes(target);
+    case "AccessRelationship":
+      return ["ApplicationFunction", "ApplicationService"].includes(source) && target === "DataObject";
+    case "FlowRelationship":
+      return ["ApplicationComponent", "ApplicationInterface", "ApplicationFunction", "ApplicationService"].includes(source) &&
+        ["ApplicationComponent", "ApplicationInterface", "ApplicationFunction", "ApplicationService"].includes(target);
+    case "AssociationRelationship":
+      return true;
   }
 }
 
@@ -113,6 +132,11 @@ export function isAddBaselineModel(value: unknown): value is AddBaselineModel {
       typeof value.sourceCkgHash !== "string" || !/^[a-f0-9]{64}$/u.test(value.sourceCkgHash) || !isRecord(value.generation) ||
       !isText(value.generation.extractorVersion, 80) || !["not-requested", "used", "unavailable", "not-configured"].includes(String(value.generation.llmOutcome)) ||
       !(value.generation.llmModel === null || isText(value.generation.llmModel, 180)) ||
+      (value.ckgMetrics !== undefined && (!isRecord(value.ckgMetrics) ||
+        !["filesProcessed", "filesFailed", "nodes", "exactEdges", "unresolvedEdges"].every(k => {
+          const metric = (value.ckgMetrics as Record<string, unknown>)[k];
+          return Number.isSafeInteger(metric) && Number(metric) >= 0;
+        }))) ||
       !Array.isArray(value.elements) || !Array.isArray(value.relationships) || !isRecord(value.catalogs) || !isRecord(value.matrices) ||
       !isRecord(value.views) || !isRecord(value.narratives) || !Array.isArray(value.limitations) || !isText(value.narratives.dataBaseline) ||
       !isText(value.narratives.applicationBaseline) ||

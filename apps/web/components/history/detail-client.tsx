@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, DesignFrame, EmptyState, PageHead, Panel, PipelineStep, ProgressBar, type PipelineStepStatus } from "../design-system/ui.tsx";
 import { useHeaderAccount } from "../design-system/account-context.tsx";
 import designStyles from "../design-system/ui.module.css";
-import { analysisStatusBadge, formatDateTime } from "./format.ts";
+import { analysisErrorGuidance, analysisStatusBadge, formatDateTime } from "./format.ts";
 import { createDetailPoller, elapsedAnalysisSeconds, formatElapsedDuration, shouldPollAnalysisDetail } from "./detail-data.ts";
 import type { AnalysisDetailView } from "../../lib/analyses/presenters.ts";
 import progressStyles from "./detail.module.css";
@@ -226,16 +226,20 @@ export function AnalysisDetailClient({ analysisId, accountKey, initial, reason }
 
     <div className={progressStyles.layout}>
       <div className={progressStyles.column}>
-        {detail.status === "FAILED" || detail.errorCode ? <div className={progressStyles.banner} data-tone="error" role="alert">
-          <span className={progressStyles.bannerCopy}>
-            <strong>Analisis gagal{failedStage ? ` di tahap ${failedStage.sequence}` : ""}</strong>
-            <p>{detail.errorCode ? <><code>{detail.errorCode}</code> — </> : null}{failedStage ? `${failedStage.label} tidak selesai; ` : ""}tahap berikutnya tetap menunggu. Ulangi dari snapshot target yang sama.</p>
-          </span>
-        </div> : null}
+        {detail.status === "FAILED" || detail.errorCode ? (() => {
+          const code = detail.errorCode ?? failedStage?.errorCode ?? null;
+          const guidance = analysisErrorGuidance(code);
+          return <div className={progressStyles.banner} data-tone="error" role="alert">
+            <span className={progressStyles.bannerCopy}>
+              <strong>{guidance.title}{failedStage ? ` (tahap ${failedStage.sequence}: ${failedStage.label})` : ""}</strong>
+              <p>{code ? <><code>{code}</code> — </> : null}{guidance.summary} {guidance.nextStep}</p>
+            </span>
+          </div>;
+        })() : null}
         {detail.results ? <div className={progressStyles.banner} data-tone={detail.status === "COMPLETED_WITH_LIMITATIONS" ? "warning" : "success"} role="status">
           <span className={progressStyles.bannerCopy}>
-            <strong>{detail.status === "COMPLETED_WITH_LIMITATIONS" ? "Analisis selesai dengan batasan" : "Analisis selesai"}</strong>
-            <p>Buka Code Knowledge untuk melihat hasil analisis.</p>
+            <strong>{detail.status === "COMPLETED_WITH_LIMITATIONS" ? `Analisis selesai dengan batasan${detail.limitations.length ? ` (${detail.limitations.length} catatan)` : ""}` : "Analisis selesai"}</strong>
+            <p>{detail.status === "COMPLETED_WITH_LIMITATIONS" ? "Hasil tetap valid untuk bagian source yang berhasil diproses; periksa daftar batasan di bawah sebelum menyimpulkan cakupan penuh." : "Buka Code Knowledge untuk melihat hasil analisis."}</p>
           </span>
           <Button href={detail.results.graphUrl} arrow>Buka Code Knowledge</Button>
         </div> : null}

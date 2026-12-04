@@ -194,3 +194,15 @@ test("enforces the deadline deterministically before asynchronous archive parsin
   t.mock.timers.tick(1_000);
   await assert.rejects(pending, (error: unknown) => expectCode(error, "TIMEOUT"));
 });
+
+test("skips non-code binary media/ML assets without counting them toward file or memory limits", async () => {
+  const bytes = await archive([
+    { name: `${root}/src/app.ts`, bytes: "export const ok = true;\n" },
+    { name: `${root}/assets/hero.png`, bytes: "0".repeat(2048) },
+    { name: `${root}/models/weights.pt`, bytes: "1".repeat(2048) },
+    { name: `${root}/docs/manual.pdf`, bytes: "2".repeat(1024) },
+  ]);
+  const parsed = await parseSnapshotArchive(bytes, { limits: { maxFiles: 1, maxExtractedBytes: 256 } });
+  assert.deepEqual(parsed.files.map((file) => file.relativePath), ["src/app.ts"]);
+  assert.equal(parsed.extractedBytes, Buffer.byteLength("export const ok = true;\n"));
+});

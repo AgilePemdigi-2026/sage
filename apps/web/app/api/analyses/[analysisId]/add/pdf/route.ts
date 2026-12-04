@@ -87,7 +87,7 @@ export async function GET(request: Request, context: { params: Promise<{ analysi
       "add.tex",
     ];
     await compile("tectonic", tectonicArgs, {
-      cwd: directory, timeout: 105_000, killSignal: "SIGKILL", maxBuffer: 512 * 1024, signal: request.signal,
+      cwd: directory, timeout: 55_000, killSignal: "SIGKILL", maxBuffer: 2 * 1024 * 1024, signal: request.signal,
     });
     stage = "storage";
     const pdf = new Uint8Array(await readFile(join(directory, "add.pdf")));
@@ -97,7 +97,11 @@ export async function GET(request: Request, context: { params: Promise<{ analysi
       "Content-Disposition": `attachment; filename="sage-add-${name}.pdf"`,
     } });
   } catch (cause) {
-    const error = cause as { code?: string | number; killed?: boolean; signal?: string } | null;
+    const error = cause as { code?: string | number; killed?: boolean; signal?: string; stderr?: string } | null;
+    const stderrTail = typeof error?.stderr === "string"
+      ? error.stderr.split("\n").filter(line => /error:|fatal|! |cannot|missing/iu.test(line)).slice(-4).join(" | ").slice(0, 400)
+      : undefined;
+    console.error("[sage:add:pdf]", { stage, code: error?.code, killed: error?.killed, signal: error?.signal, stderrTail });
     const fallback = "Unduh LaTeX atau Markdown. Sertakan ID permintaan jika masalah terulang.";
     if (stage === "prepare") return addFailure("ADD_PDF_PREPARE_FAILED", "Isi baseline atau koreksi gagal disiapkan untuk LaTeX.", 422, fallback);
     if (stage === "storage") return addFailure("ADD_PDF_STORAGE", "Server gagal menulis atau membaca file PDF sementara.", 503, fallback);

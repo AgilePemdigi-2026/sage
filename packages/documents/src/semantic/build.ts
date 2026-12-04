@@ -6,6 +6,7 @@ import { extractNodeHttp } from "./node-http.ts";
 import { extractPythonFastApi } from "./python-fastapi.ts";
 import { extractDataArtifacts } from "./data-artifacts.ts";
 import { extractDockerCompose } from "./docker-compose.ts";
+import { extractFrameworkExtensions } from "./framework-extensions.ts";
 import { extractSqlAccess } from "./sql-access.ts";
 import { compactEvidence } from "./builder.ts";
 import { analyzeDocumentation } from "./documentation.ts";
@@ -21,10 +22,11 @@ export function buildSemanticModel(input: SemanticInput): SemanticModel {
   const frameworkNodes = [...next.nodes, ...laravel.nodes, ...nodeHttp.nodes, ...pythonFastApi.nodes];
   const unifiedStores = uniqueById([...dataArtifacts.nodes, ...frameworkNodes.filter(node => node.kind === "store")]);
   const sqlAccess = extractSqlAccess(input, unifiedStores, frameworkNodes);
+  const frameworkExtensions = extractFrameworkExtensions(input, unifiedStores);
   const dockerCompose = extractDockerCompose(input);
-  const fragments = [next, laravel, nodeHttp, pythonFastApi, dataArtifacts, sqlAccess, dockerCompose];
+  const fragments = [next, laravel, nodeHttp, pythonFastApi, dataArtifacts, sqlAccess, frameworkExtensions, dockerCompose];
   fragments.forEach((fragment, index) => {
-    const extractor = ["next", "laravel", "node-http", "python-fastapi", "data-artifacts", "sql-access", "docker-compose"][index]!;
+    const extractor = ["next", "laravel", "node-http", "python-fastapi", "data-artifacts", "sql-access", "framework-extensions", "docker-compose"][index]!;
     fragment.edges = fragment.edges.map(edge => {
       const explanation = edge.explanation ?? explainExtractedEdge(edge);
       return { ...edge, explanation: { ...explanation, rule: `${extractor}:${explanation.kind}` } };

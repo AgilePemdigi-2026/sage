@@ -197,8 +197,9 @@ function routeAttributes(decorators: string): Record<string, JsonValue> | null {
     const inside = extractBalancedParens(decorators, openIndex);
     if (inside !== null) {
       const pathMatch = inside.match(/^\s*(["'])([^"']*)\1(?=\s*(?:,|$))/u);
+      const hasMethodsKeyword = /\bmethods\s*=/iu.test(inside);
       const methodsExpression = inside.match(/\bmethods\s*=\s*(\[[^\]]*\])(?=\s*(?:,|$))/iu)?.[1];
-      const methods = methodsExpression ? literalMethodList(methodsExpression) : null;
+      const methods = methodsExpression ? literalMethodList(methodsExpression) : (!hasMethodsKeyword ? ["GET"] : null);
       if (pathMatch && methods?.length) return { routeMethod: methods.slice(0, 4).join("/"), routePath: pathMatch[2]!, routeFramework: "python-decorator" };
     }
   }

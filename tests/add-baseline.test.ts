@@ -86,7 +86,9 @@ test("ADD projection produces distinct baseline views and source-backed ArchiMat
   assert.ok(pair("AssignmentRelationship", "ApplicationComponent", "ApplicationFunction"));
   assert.ok(pair("CompositionRelationship", "ApplicationComponent", "ApplicationInterface"));
   assert.ok(pair("RealizationRelationship", "ApplicationFunction", "ApplicationService"));
-  assert.ok(pair("TriggeringRelationship", "ApplicationInterface", "ApplicationFunction"));
+  assert.ok(pair("RealizationRelationship", "ApplicationComponent", "ApplicationService"));
+  assert.ok(pair("FlowRelationship", "ApplicationInterface", "ApplicationFunction"));
+  assert.ok(pair("TriggeringRelationship", "ApplicationFunction", "ApplicationFunction"));
   assert.ok(pair("AssignmentRelationship", "ApplicationInterface", "ApplicationService"));
   assert.ok(pair("AccessRelationship", "ApplicationFunction", "DataObject"));
   assert.ok(pair("AssociationRelationship", "DataObject", "DataObject"));
@@ -104,6 +106,10 @@ test("ADD projection produces distinct baseline views and source-backed ArchiMat
   const repositoryScopeId = invalid.elements.find(item => item.type === "ApplicationComponent")!.id;
   invalid.relationships.push({ ...invalid.relationships[0]!, id: "invalid-pair", type: "AccessRelationship", sourceId: repositoryScopeId, targetId: invalid.catalogs.dataEntities[0]!.elementId });
   assert.equal(isAddBaselineModel(invalid), false, "the validator rejects a relationship outside the supported ArchiMate profile");
+  const invalidTrigger = structuredClone(model);
+  invalidTrigger.relationships.push({ ...invalidTrigger.relationships[0]!, id: "invalid-trigger", type: "TriggeringRelationship", sourceId: invalidTrigger.catalogs.interfaces[0]!.elementId, targetId: invalidTrigger.elements.find(e => e.type === "ApplicationFunction")!.id });
+  assert.equal(isAddBaselineModel(invalidTrigger), false, "ArchiMate 3.2 Appendix B forbids TriggeringRelationship from Active Structure ApplicationInterface");
+  assert.ok(model.ckgMetrics && typeof model.ckgMetrics.nodes === "number", "ADD baseline surfaces CKG source grounding metrics");
 });
 
 test("CRUD matrix includes only evidenced accesses and does not turn absence into No", () => {
