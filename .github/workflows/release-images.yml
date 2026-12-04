@@ -75,7 +75,11 @@ jobs:
           export GITHUB_APP_SLUG=sage-release-smoke
           echo "::add-mask::$POSTGRES_PASSWORD"
           echo "::add-mask::$CREDENTIAL_ENCRYPTION_KEY"
-          node scripts/check-deployment.mjs
+          WEB_ID="$(docker image inspect "$SAGE_WEB_IMAGE" --format '{{.Id}}')"
+          WORKER_ID="$(docker image inspect "$SAGE_WORKER_IMAGE" --format '{{.Id}}')"
+          SAGE_WEB_IMAGE="${{ steps.identity.outputs.prefix }}-web@${WEB_ID}" \
+            SAGE_WORKER_IMAGE="${{ steps.identity.outputs.prefix }}-worker@${WORKER_ID}" \
+            node scripts/check-deployment.mjs
           for image in "$SAGE_WEB_IMAGE" "$SAGE_WORKER_IMAGE"; do
             test "$(docker image inspect "$image" --format '{{.Architecture}}')" = amd64
             test "$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$GITHUB_SHA"
