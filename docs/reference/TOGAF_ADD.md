@@ -25,7 +25,7 @@ The generated baseline represents what was found in one snapshot and records the
 
 ## Exports and recovery
 
-The workspace, Markdown, LaTeX, and PDF use the same canonical baseline and optional corrections. Markdown and LaTeX keep compact file labels in dense tables while preserving line-level GitHub evidence anchors (`#LstartLine-LendLine`) in every link target. The server compiles PDF directly from the same LaTeX renderer via Tectonic (with pre-warmed TeX bundle cache and in-memory PDF caching) and includes vector diagrams when the source supports them.
+The workspace, Markdown, LaTeX, and PDF use the same canonical baseline and optional corrections. Markdown and LaTeX keep compact file labels in dense tables while preserving line-level GitHub evidence anchors (`#LstartLine-LendLine`) in every link target. The server compiles PDF directly from the same LaTeX renderer via Tectonic (with pre-warmed TeX bundle cache and in-memory PDF caching) using A4 portrait layout, Times New Roman 12pt typography (`newtxtext`/`newtxmath`), first-line paragraph indentation (`1.25cm` with `indentfirst`), repeating multi-page `longtable` headers, clean chapter page breaks, and centered auto-fitted ArchiMate 3.2 vector diagrams.
 
 If the page reports an analysis failure, open **Progres** to see the stage that stopped. A completed analysis with a missing or mismatched snapshot needs a new analysis at the same commit. A PDF compilation or server storage error leaves Markdown and LaTeX available from the generated document. Include the request ID when reporting a recurring error.
 

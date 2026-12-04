@@ -68,6 +68,7 @@ function table(headers: string[], rows: string[][], widths: string[]): string {
   const renderRow = (row: string[]) => row.join(" & ") + " \\\\ \\hline";
   const renderHeader = (row: string[]) => row.join(" & ") + " \\\\ \\hline";
   return [
+    "\\Needspace{4\\baselineskip}",
     "\\begingroup", "\\small", "\\setlength{\\tabcolsep}{3pt}", "\\renewcommand{\\arraystretch}{1.25}", "\\setlength{\\extrarowheight}{4pt}", `\\begin{longtable}{|${spec}|}`, "\\hline", "\\rowcolor{green!12}", renderHeader(headers.map(value => `\\textbf{${breakableTex(value)}}`)), "\\endfirsthead",
     "\\hline", "\\rowcolor{green!12}", renderHeader(headers.map(value => `\\textbf{${breakableTex(value)}}`)), "\\endhead",
     ...rows.map(renderRow), "\\end{longtable}", "\\endgroup",
@@ -221,7 +222,7 @@ function renderDiagramPages(viewModel: CoreBaselineView, view: BaselineViewName)
       ">=Stealth]",
     ...nodes,
     ...edges,
-    "\\end{tikzpicture}}\\ifdim\\wd0>\\linewidth\\resizebox{\\linewidth}{!}{\\usebox0}\\else\\usebox0\\fi",
+    "\\end{tikzpicture}}\\ifdim\\wd0>\\linewidth\\sbox0{\\resizebox{\\linewidth}{!}{\\usebox0}}\\fi\\ifdim\\ht0>0.60\\textheight\\sbox0{\\resizebox{!}{0.60\\textheight}{\\usebox0}}\\fi\\usebox0",
     `\\par\\smallskip\\captionof{figure}{${viewTitle}}`,
     `\\label{fig:${view}-1}`,
     "\\end{center}",
@@ -288,15 +289,15 @@ export function createAddLatex(model: AddBaselineModel, overlay: AddReviewOverla
   const generatedDate = addExportGeneratedDate(metadata);
   const diagramInterpretation = (view: AddViewKind, projection: CoreBaselineView, narrative: string) => {
     const count = diagramPageCount(projection);
-    if (!count) return `\\noindent ${tex(narrative)}`;
+    if (!count) return `${tex(narrative)}`;
     const first = `\\ref{fig:${view}-1}`;
     const figureRange = count > 1 ? `Gambar~${first} sampai Gambar~\\ref{fig:${view}-${count}}` : `Gambar~${first}`;
-    return `\\noindent ${figureRange} memperlihatkan bahwa ${tex(narrative)}`;
+    return `${figureRange} memperlihatkan bahwa ${tex(narrative)}`;
   };
   const dataSections: string[] = [];
   if (included.has(PHASE_C_ADD.sections.dataBaseline.id)) dataSections.push(
     section(PHASE_C_ADD.sections.dataBaseline.id, PHASE_C_ADD.sections.dataBaseline.title),
-    `\\noindent ${tex(model.narratives.dataBaseline)}`,
+    `${tex(model.narratives.dataBaseline)}`,
   );
   if (included.has(PHASE_C_ADD.sections.businessDataModel.id)) dataSections.push(
     section(PHASE_C_ADD.sections.businessDataModel.id, PHASE_C_ADD.sections.businessDataModel.title),
@@ -311,32 +312,32 @@ export function createAddLatex(model: AddBaselineModel, overlay: AddReviewOverla
   );
   if (included.has(PHASE_C_ADD.sections.logicalDataModel.id)) dataSections.push(
     "\\Needspace{13cm}", section(PHASE_C_ADD.sections.logicalDataModel.id, PHASE_C_ADD.sections.logicalDataModel.title),
-    `\\noindent ${tex(addViewNarratives(model, "dataStructure").introduction)}`,
+    `${tex(addViewNarratives(model, "dataStructure").introduction)}`,
     "\\par\\smallskip{\\footnotesize The view shows source-supported data objects and associations.}",
-    "\\setcounter{figure}{0}", `\\noindent{\\footnotesize ${tex(coreViewNote())}}`,
+    "\\setcounter{figure}{0}", `{\\footnotesize ${tex(coreViewNote())}}`,
     diagramPages(dataView, "dataStructure", "Information Structure Viewpoint"),
     diagramInterpretation("dataStructure", dataView, addViewNarratives(model, "dataStructure").interpretation),
-    "\\medskip\\noindent The compact register lists only the relationships shown in this view.", "\\Needspace{6cm}",
+    "The compact register lists only the relationships shown in this view.", "\\Needspace{6cm}",
     table(["Source", "Relationship", "Target", "Evidence"], conciseRelationshipRows(dataView, elements, makeEvidenceUrl), ["2.4cm", "4.7cm", "2.4cm", "3.5cm"]),
   );
   if (crud.length) dataSections.push(
     section(PHASE_C_ADD.sections.dataCrudMatrix.id, PHASE_C_ADD.sections.dataCrudMatrix.title),
-    "\\noindent Only operations supported by source evidence are listed; a missing operation is not represented as a negative fact.",
+    "Only operations supported by source evidence are listed; a missing operation is not represented as a negative fact.",
     table(["Application component", "Data entity", "Detected operations", "Evidence"], crud, ["3.5cm", "3cm", "3.2cm", "4.8cm"]),
   );
   const appSections: string[] = [];
   if (included.has(PHASE_C_ADD.sections.applicationDesign.id)) appSections.push(
     applicationView.relationships.length ? "\\Needspace{13cm}" : "\\Needspace{3cm}",
     section(PHASE_C_ADD.sections.applicationDesign.id, PHASE_C_ADD.sections.applicationDesign.title),
-    `\\noindent ${tex(model.narratives.applicationBaseline)}`, "\\medskip",
+    `${tex(model.narratives.applicationBaseline)}`, "\\medskip",
   );
   if (included.has(PHASE_C_ADD.sections.applicationDesign.id) && applicationView.relationships.length) appSections.push(
-    `\\noindent ${tex(addViewNarratives(model, "applicationCooperation").introduction)}`,
+    `${tex(addViewNarratives(model, "applicationCooperation").introduction)}`,
     "\\par\\smallskip{\\footnotesize The view shows source-supported application components and relationships.}",
-    "\\setcounter{figure}{0}", `\\noindent{\\footnotesize ${tex(coreViewNote())}}`,
+    "\\setcounter{figure}{0}", `{\\footnotesize ${tex(coreViewNote())}}`,
     diagramPages(applicationView, "applicationCooperation", "Application Cooperation Viewpoint"),
     diagramInterpretation("applicationCooperation", applicationView, addViewNarratives(model, "applicationCooperation").interpretation),
-    "\\medskip\\noindent The compact register lists only the relationships shown in this view.", "\\Needspace{6cm}",
+    "The compact register lists only the relationships shown in this view.", "\\Needspace{6cm}",
     table(["Source", "Relationship", "Target", "Evidence"], conciseRelationshipRows(applicationView, elements, makeEvidenceUrl), ["2.4cm", "4.7cm", "2.4cm", "3.5cm"]),
   );
   if (included.has(PHASE_C_ADD.sections.applicationCatalog.id)) appSections.push(
@@ -353,7 +354,7 @@ export function createAddLatex(model: AddBaselineModel, overlay: AddReviewOverla
   );
   if (included.has(PHASE_C_ADD.sections.applicationInteractions.id)) appSections.push(
     section(PHASE_C_ADD.sections.applicationInteractions.id, PHASE_C_ADD.sections.applicationInteractions.title),
-    "\\noindent Communication between separately identified applications is shown only when the source establishes the mechanism.",
+    "Communication between separately identified applications is shown only when the source establishes the mechanism.",
     table(["Source application", "Target application", "Mechanism", "Evidence"], interactions, ["3.2cm", "3.2cm", "3.2cm", "4.5cm"]),
   );
   const coverageNotes = addAnalyzerCoverageNotes(model);
@@ -362,16 +363,17 @@ export function createAddLatex(model: AddBaselineModel, overlay: AddReviewOverla
     "\\PassOptionsToPackage{table}{xcolor}",
     "\\usepackage[T1]{fontenc}", "\\usepackage[utf8]{inputenc}", "\\usepackage{newtxtext,newtxmath}",
     "\\usepackage[indonesian]{babel}", "\\addto\\captionsindonesian{\\renewcommand{\\contentsname}{DAFTAR ISI}}", "\\usepackage[a4paper,left=3cm,right=3cm,top=4.1cm,bottom=3cm,headheight=28pt,headsep=0.65cm]{geometry}",
-    "\\usepackage{array,longtable,booktabs,tabularx,needspace,seqsplit,tocloft,titlesec,caption}", "\\usepackage{tikz}", "\\usetikzlibrary{arrows.meta,positioning}",
+    "\\usepackage{array,longtable,booktabs,tabularx,needspace,seqsplit,tocloft,titlesec,caption,indentfirst}", "\\usepackage{tikz}", "\\usetikzlibrary{arrows.meta,positioning}",
     "\\usepackage[table]{xcolor}", "\\usepackage{fancyhdr}", "\\usepackage{hyperref}", "\\hypersetup{colorlinks=true,linkcolor=black,urlcolor=blue,citecolor=black}", "\\captionsetup{justification=centering}",
-    "\\setlength{\\parindent}{1.25cm}", "\\setlength{\\parskip}{0.15em}", "\\renewcommand{\\contentsname}{DAFTAR ISI}", "\\renewcommand{\\thesection}{\\arabic{section}}", "\\renewcommand{\\thefigure}{\\thesection.\\arabic{figure}}", "\\renewcommand{\\theHfigure}{\\thesection.\\arabic{figure}}",
+    "\\setlength{\\parindent}{1.25cm}", "\\setlength{\\parskip}{0.2em}", "\\linespread{1.15}", "\\renewcommand{\\contentsname}{DAFTAR ISI}", "\\renewcommand{\\thesection}{\\arabic{section}}", "\\renewcommand{\\thefigure}{\\thesection.\\arabic{figure}}", "\\renewcommand{\\theHfigure}{\\thesection.\\arabic{figure}}",
     "\\setlength{\\cftbeforetoctitleskip}{0pt}", "\\setlength{\\cftaftertoctitleskip}{1em}", "\\renewcommand{\\cfttoctitlefont}{\\hfill\\Large\\bfseries}", "\\renewcommand{\\cftaftertoctitle}{\\hfill}",
     "\\titleformat{\\section}[block]{\\normalfont\\Large\\bfseries\\raggedright}{\\thesection.}{0.7em}{}", "\\titleformat{\\subsection}[block]{\\normalfont\\large\\bfseries\\raggedright}{\\thesubsection}{0.7em}{}", "\\titleformat{\\subsubsection}[block]{\\normalfont\\normalsize\\bfseries\\raggedright}{\\thesubsubsection}{0.7em}{}", "\\titlespacing*{\\section}{0pt}{1.5em}{0.75em}", "\\titlespacing*{\\subsection}{0pt}{1.1em}{0.55em}", "\\titlespacing*{\\subsubsection}{0pt}{0.9em}{0.4em}",
     "\\pagestyle{fancy}", "\\fancyhf{}", `\\fancyhead[L]{\\small\\shortstack[l]{SAGE\\\\${tex(outline.document.title)}}}`, `\\fancyhead[R]{\\small ${tex(generatedDate)}}`, "\\fancyfoot[C]{\\thepage}", "\\renewcommand{\\headrulewidth}{0.8pt}",
     "\\begin{document}", "\\begin{titlepage}", "\\thispagestyle{empty}", "\\centering", "\\vspace*{3.2cm}", `{\\parbox{0.92\\textwidth}{\\centering\\fontsize{25}{30}\\selectfont\\bfseries ${tex(outline.document.title)}\\par}}`, "\\vspace{1.4cm}", "{\\Large\\bfseries Baseline Data and Application Architecture\\par}", "\\vfill", `{\\large Repository: ${tex(model.snapshot.repository)}\\par}`, `{\\large Source commit: ${breakableHash(model.snapshot.commitSha)}\\par}`, `{\\large Branch: ${tex(model.snapshot.branch ?? "Not recorded")}\\par}`, `{\\large ArchiMate profile: ${tex(model.archimateVersion)}\\par}`, "\\vspace{1cm}", "{\\large Generated from repository evidence\\par}", "\\phantomsection", `\\label{${outline.document.id}}`, "\\end{titlepage}",
     "\\pagenumbering{roman}", "\\tableofcontents", "\\clearpage", "\\pagenumbering{arabic}", "\\setcounter{section}{0}",
     ...(dataSections.length ? [`\\phantomsection\\section*{${tex(outline.dataArchitecture.title)}}\\addcontentsline{toc}{section}{${tex(outline.dataArchitecture.title)}}\\label{${outline.dataArchitecture.id}}`, ...dataSections] : []),
-    ...(appSections.length ? [`\\phantomsection\\section*{${tex(outline.applicationArchitecture.title)}}\\addcontentsline{toc}{section}{${tex(outline.applicationArchitecture.title)}}\\label{${outline.applicationArchitecture.id}}`, ...appSections] : []),
+    ...(appSections.length ? [...(dataSections.length ? ["\\clearpage"] : []), `\\phantomsection\\section*{${tex(outline.applicationArchitecture.title)}}\\addcontentsline{toc}{section}{${tex(outline.applicationArchitecture.title)}}\\label{${outline.applicationArchitecture.id}}`, ...appSections] : []),
+    ...((dataSections.length || appSections.length) ? ["\\clearpage"] : []),
     "\\phantomsection\\section*{Source and analysis notes}\\addcontentsline{toc}{section}{Source and analysis notes}",
     table(["Item", "Value"], [
       ["Repository", tex(model.snapshot.repository)], ["Branch", tex(model.snapshot.branch ?? "Not recorded")],

@@ -78,6 +78,9 @@ test("Markdown and LaTeX render source-backed facts, pinned evidence, and option
   assert.ok(markdown.includes("Detected operations") && markdown.includes("Create") && !markdown.includes("Unknown` means"), "CRUD reports only source-evidenced operations rather than filling unknown cells");
   assert.equal(model.elements.find(element => element.id === "data:customer")?.name, "Customer", "rendering an overlay does not mutate canonical source facts");
   assert.ok(latex.includes("a4paper"), "LaTeX output declares A4 paper");
+  assert.ok(latex.includes("\\documentclass[12pt,a4paper,oneside]{report}") && latex.includes("\\usepackage{newtxtext,newtxmath}"), "LaTeX output uses 12pt Times New Roman typography");
+  assert.ok(latex.includes("\\usepackage{array,longtable,booktabs,tabularx,needspace,seqsplit,tocloft,titlesec,caption,indentfirst}") && latex.includes("\\setlength{\\parindent}{1.25cm}"), "paragraphs indent by one tab including first paragraphs after headings");
+  assert.ok(latex.includes("\\clearpage\n\n\\phantomsection\\section*{Application Architecture}") && latex.includes("\\clearpage\n\n\\phantomsection\\section*{Source and analysis notes}"), "major chapters start on a fresh page");
   assert.ok(latex.indexOf("\\PassOptionsToPackage{table}{xcolor}") < latex.indexOf("\\usepackage{tikz}"), "table colors are passed before TikZ loads xcolor");
   assert.ok(latex.includes("Detected operations") && latex.includes("Create") && !latex.includes(" & ? &"), "CRUD output lists source-evidenced operations without unknown filler cells");
   assert.ok(latex.includes("\\renewcommand{\\thesection}{\\arabic{section}}"), "LaTeX uses the agreed simple section numbering");
