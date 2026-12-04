@@ -25,12 +25,12 @@ export async function writeSnapshotArchive(db: PrismaClient, input: { storageRoo
 }
 export async function readSnapshotArchive(db: PrismaClient, input: { storageRoot: string; ownerUserId: string; analysisId: string; storageObjectId: string }) {
   const record = await db.storageObject.findFirst({ where: { id: input.storageObjectId, ownerUserId: input.ownerUserId, analysisId: input.analysisId, type: "SOURCE_ARCHIVE", status: "ACTIVE" }, select: { storageKey: true, sha256: true, byteLength: true } });
-  if (!record || !/^snapshot-[A-Za-z0-9]{6}\/archive\.tar\.gz$/.test(record.storageKey) || record.byteLength > 26214400n) throw new SnapshotArchiveError("SNAPSHOT_INVALID");
+  if (!record || !/^snapshot-[A-Za-z0-9]{6}\/archive\.tar\.gz$/.test(record.storageKey) || record.byteLength > 52428800n) throw new SnapshotArchiveError("SNAPSHOT_INVALID");
   const root = await realpath(input.storageRoot); const folder = join(root, record.storageKey.split("/")[0]);
   if (!(await lstat(folder)).isDirectory() || (await lstat(folder)).isSymbolicLink()) throw new SnapshotArchiveError("SNAPSHOT_INVALID");
   const handle = await open(join(root, record.storageKey), constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
-    const stat = await handle.stat(); if (!stat.isFile() || BigInt(stat.size) !== record.byteLength || stat.size > 26214400) throw new SnapshotArchiveError("SNAPSHOT_INVALID");
+    const stat = await handle.stat(); if (!stat.isFile() || BigInt(stat.size) !== record.byteLength || stat.size > 52428800) throw new SnapshotArchiveError("SNAPSHOT_INVALID");
     const bytes = await readFile(handle);
     if (createHash("sha256").update(bytes).digest("hex") !== record.sha256) throw new SnapshotArchiveError("SNAPSHOT_INVALID");
     return bytes;

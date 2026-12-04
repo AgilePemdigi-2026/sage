@@ -5,7 +5,7 @@ import { snapshotAnalysisJobClaim, type AnalysisJobClaim } from "./queue.ts";
 /** Register only while the exact worker attempt still owns RUNNING SNAPSHOT. */
 export async function registerSnapshotArchive(db: PrismaClient, inputClaim: AnalysisJobClaim, input: { storageKey: string; sha256: string; byteLength: number; signal?: AbortSignal }) {
   const claim = snapshotAnalysisJobClaim(inputClaim);
-  if (!/^snapshot-[A-Za-z0-9]{6}\/archive\.tar\.gz$/.test(input.storageKey) || !/^[a-f0-9]{64}$/.test(input.sha256) || !Number.isSafeInteger(input.byteLength) || input.byteLength < 1 || input.byteLength > 26214400) throw new Error("Snapshot metadata tidak valid.");
+  if (!/^snapshot-[A-Za-z0-9]{6}\/archive\.tar\.gz$/.test(input.storageKey) || !/^[a-f0-9]{64}$/.test(input.sha256) || !Number.isSafeInteger(input.byteLength) || input.byteLength < 1 || input.byteLength > 52428800) throw new Error("Snapshot metadata tidak valid.");
   const tokenHash = createHash("sha256").update(claim.leaseToken).digest("hex");
   return db.$transaction(async tx => {
     input.signal?.throwIfAborted();

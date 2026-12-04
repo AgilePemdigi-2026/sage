@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "status": "SNAPSHOT_SOURCE_AND_PIPELINE_ENFORCED_EXPORT_PENDING",
-  "maxArchiveBytes": 26214400,
+  "maxArchiveBytes": 52428800,
   "maxExtractedBytes": 104857600,
   "maxSourceFileBytes": 1048576,
   "maxFiles": 2000,

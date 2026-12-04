@@ -135,7 +135,7 @@ PDF menyajikan ringkasan serta diagram vektor A4; alur besar dibagi agar terbaca
 
 ### Snapshot source untuk repository dengan aset besar
 
-Worker memeriksa Git tree pada commit target sebelum mengunduh arsip. Repository sampai 20 MiB tetap memakai arsip lengkap. Untuk repository lebih besar, snapshot mengambil Git blob file reguler yang lolos filter, dengan maksimal 250 file, 1 MiB per file, total source 20 MiB, empat request paralel, dan deadline snapshot 60 detik. Arsip yang disimpan tetap dibatasi 25 MiB; batas resource tidak dinaikkan.
+Worker memeriksa Git tree pada commit target sebelum mengunduh arsip. Repository sampai 20 MiB tetap memakai arsip lengkap. Untuk repository lebih besar, snapshot mengambil Git blob file reguler yang lolos filter, dengan maksimal 250 file, 1 MiB per file, total source 20 MiB, empat request paralel, dan deadline snapshot 60 detik. Arsip yang disimpan dibatasi hingga 50 MiB (aset biner non-kode dilewati secara streaming); bahasa pemrograman di luar cakupan (seperti Dart, Go, Java, Kotlin, Jupyter Notebook) dideteksi pada tahap pemindaian awal dan dicatat sebagai ringkasan batasan di CKG dan ADD.
 
 Model biner seperti ONNX, aset gambar/font/media, direktori dependency/generated, symlink, submodule, dan file yang melebihi batas dilewati. Hash Git blob diverifikasi sebelum pengarsipan. Daftar file yang dilewati disimpan pada hasil tahap snapshot dan ditampilkan sebagai batasan analisis; submodule tidak diunduh. Python didukung secara konservatif dengan pemindai line-structured, bukan parser AST penuh. Bahasa/framework lain belum otomatis didukung.
 

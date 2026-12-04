@@ -28,7 +28,7 @@ export type ParsedSnapshotArchive = {
 };
 
 const DEFAULT_LIMITS: SnapshotLimits = {
-  maxArchiveBytes: 25 * 1024 * 1024,
+  maxArchiveBytes: 50 * 1024 * 1024,
   maxExtractedBytes: 100 * 1024 * 1024,
   maxFiles: 2_000,
   maxExtractionRatio: 20,

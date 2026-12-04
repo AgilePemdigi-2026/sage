@@ -37,12 +37,12 @@ export type ErrorGuidance = { title: string; summary: string; nextStep: string }
 
 const ERROR_GUIDANCE: Record<string, ErrorGuidance> = {
   ARCHIVE_TOO_LARGE: {
-    title: "Ukuran arsip repository melebihi batas",
-    summary: "Arsip terkompresi commit ini melebihi batas keamanan 25 MiB (sering disebabkan aset biner, video, dataset, atau model ML yang ikut ter-commit).",
-    nextStep: "Pilih branch/commit yang lebih ringkas atau bersihkan file biner besar dari repository sebelum menganalisis ulang.",
+    title: "Ukuran arsip repository melebihi batas (maks. 50 MiB)",
+    summary: "Arsip terkompresi commit ini melebihi batas kapasitas 50 MiB (umumnya karena aset biner, video, dataset besar, atau model ML yang ikut ter-commit di git).",
+    nextStep: "Gunakan branch/commit yang lebih ringkas atau pindahkan file biner/dataset besar keluar dari repository sebelum menganalisis ulang.",
   },
   FILE_COUNT_LIMIT: {
-    title: "Jumlah file melebihi batas analisis",
+    title: "Jumlah file melebihi batas analisis (maks. 2.000 file)",
     summary: "Repository memiliki lebih dari 2.000 file non-biner sehingga melampaui batas kapasitas snapshot.",
     nextStep: "Pastikan folder vendor, node_modules, atau output build tidak ikut ter-commit di git, lalu coba lagi.",
   },
@@ -52,8 +52,8 @@ const ERROR_GUIDANCE: Record<string, ErrorGuidance> = {
     nextStep: "Periksa apakah direktori dependency atau cache ikut ter-commit, lalu jalankan analisis ulang.",
   },
   EXTRACTED_TOO_LARGE: {
-    title: "Ukuran ekstraksi source melebihi batas",
-    summary: "Total ukuran file teks/kode hasil ekstraksi melebihi batas 100 MiB.",
+    title: "Ukuran ekstraksi source melebihi batas (maks. 100 MiB)",
+    summary: "Total ukuran file teks/kode hasil ekstraksi melebihi batas kapasitas 100 MiB.",
     nextStep: "Kurangi file data teks/SQL/JSON berukuran sangat besar dari commit target.",
   },
   EXPANSION_RATIO_LIMIT: {
@@ -62,9 +62,9 @@ const ERROR_GUIDANCE: Record<string, ErrorGuidance> = {
     nextStep: "Periksa file berulang berukuran sangat besar pada commit target.",
   },
   NO_SUPPORTED_SOURCE: {
-    title: "Tidak ada source code yang didukung",
-    summary: "Tidak ditemukan file JavaScript, TypeScript, PHP, atau Python yang memenuhi syarat di luar folder vendor/build/test.",
-    nextStep: "Pastikan repository memiliki source code pada bahasa yang didukung SAGE (JS/TS, PHP, atau Python).",
+    title: "Bahasa repository di luar cakupan SAGE",
+    summary: "Tidak ditemukan source code JavaScript/TypeScript, PHP, atau Python yang memenuhi syarat (misalnya repository hanya berisi Dart/Flutter, Go, Java, Kotlin, atau notebook tanpa backend yang didukung).",
+    nextStep: "Cakupan analisis statis SAGE saat ini adalah JavaScript/TypeScript, PHP, dan Python. Pastikan repository target memiliki source pada salah satu bahasa tersebut.",
   },
   PARSE_FAILED: {
     title: "Semua file source gagal diparse",

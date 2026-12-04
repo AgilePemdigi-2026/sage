@@ -161,6 +161,53 @@ function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+const UNSUPPORTED_LANGUAGE_EXTENSIONS: Readonly<Record<string, string>> = {
+  ".dart": "Dart",
+  ".go": "Go",
+  ".java": "Java",
+  ".kt": "Kotlin",
+  ".kts": "Kotlin",
+  ".cs": "C#",
+  ".rb": "Ruby",
+  ".rs": "Rust",
+  ".swift": "Swift",
+  ".c": "C",
+  ".h": "C",
+  ".cpp": "C++",
+  ".cc": "C++",
+  ".cxx": "C++",
+  ".hpp": "C++",
+  ".vue": "Vue",
+  ".svelte": "Svelte",
+  ".ipynb": "Jupyter Notebook",
+  ".scala": "Scala",
+  ".ex": "Elixir",
+  ".exs": "Elixir",
+  ".r": "R",
+};
+
+function summarizeUnsupportedLanguages(files: readonly SourceFileReport[]): CcmLimitation | null {
+  const counts = new Map<string, number>();
+  for (const file of files) {
+    if (file.status !== "excluded" || file.reason !== "UNSUPPORTED_EXTENSION") continue;
+    const dot = file.path.lastIndexOf(".");
+    if (dot < 0 || dot < file.path.lastIndexOf("/")) continue;
+    const lang = UNSUPPORTED_LANGUAGE_EXTENSIONS[file.path.slice(dot).toLowerCase()];
+    if (!lang) continue;
+    counts.set(lang, (counts.get(lang) ?? 0) + 1);
+  }
+  if (counts.size === 0) return null;
+  const list = [...counts.entries()]
+    .sort((left, right) => right[1] - left[1] || compareStrings(left[0], right[0]))
+    .map(([lang, count]) => `${lang} (${count} file)`)
+    .join(", ");
+  return {
+    path: null,
+    stage: "language detection",
+    reason: `Bahasa di luar cakupan SAGE terdeteksi pada snapshot: ${list}. Cakupan analisis statis saat ini hanya JavaScript/TypeScript, PHP, dan Python.`,
+  };
+}
+
 function sourceLanguage(path: string): SourceLanguage | null {
   const extension = path.slice(path.lastIndexOf(".")).toLowerCase();
   if ([".js", ".mjs", ".cjs", ".jsx"].includes(extension)) return "javascript";
@@ -402,7 +449,9 @@ function buildCombinedCcm(
     if (nodeIds.has(node.id)) throw new Error("DUPLICATE_NODE_ID");
     nodeIds.add(node.id);
   }
+  const unsupportedSummary = summarizeUnsupportedLanguages(report.files);
   const limitations: CcmLimitation[] = [
+    ...(unsupportedSummary ? [unsupportedSummary] : []),
     ...report.files.filter((file) => file.status === "excluded").map(limitationForExclusion),
     ...report.limitations.map((item) => ({ path: item.path, stage: "snapshot", reason: item.code })),
     ...(jsCcm?.limitations ?? []),

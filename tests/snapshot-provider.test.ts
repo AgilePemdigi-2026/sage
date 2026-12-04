@@ -348,7 +348,7 @@ test("invalid archive identities and configured limits are rejected without netw
     { repository: "open-org/repo", githubRepositoryId: "100", commitSha: "a".repeat(39) },
     { repository: "open-org/repo", githubRepositoryId: "100", commitSha: "g".repeat(40) },
     { repository: "open-org/repo", githubRepositoryId: "100", commitSha: sha, maxArchiveBytes: 0 },
-    { repository: "open-org/repo", githubRepositoryId: "100", commitSha: sha, maxArchiveBytes: 25 * 1024 * 1024 + 1 },
+    { repository: "open-org/repo", githubRepositoryId: "100", commitSha: sha, maxArchiveBytes: 50 * 1024 * 1024 + 1 },
     { repository: "open-org/repo", githubRepositoryId: "100", commitSha: sha, timeoutMs: 60_001 },
   ]) {
     await assert.rejects(fetchRepositoryArchive({ ...input, accessToken: token, fetcher }), (error: unknown) => {

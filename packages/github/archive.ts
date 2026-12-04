@@ -4,7 +4,7 @@ import { GitHubRepositoryClient, GitHubRepositoryError } from "./client.js";
 const API_ORIGIN = "https://api.github.com";
 const API_VERSION = "2026-03-10";
 const CODELOAD_ORIGIN = "https://codeload.github.com";
-const DEFAULT_MAX_ARCHIVE_BYTES = 25 * 1024 * 1024;
+const DEFAULT_MAX_ARCHIVE_BYTES = 50 * 1024 * 1024;
 const MAX_ARCHIVE_BYTES = DEFAULT_MAX_ARCHIVE_BYTES;
 const DEFAULT_TIMEOUT_MS = 60_000;
 

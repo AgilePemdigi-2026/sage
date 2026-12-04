@@ -344,6 +344,7 @@ export function buildAddBaseline(input: { ccm: CcmV1; semantic: SemanticModel; s
       applicationViewInterpretation: "",
     },
     limitations: [...new Set([
+      ...input.ccm.limitations.filter(item => item.path === null && item.stage === "language detection").map(item => item.reason),
       ...input.semantic.limitations.map(item => item.reason),
       "Katalog data memuat deklarasi dan pola akses yang dikenali oleh extractor; pola dinamis atau framework yang tidak didukung tidak disimpulkan.",
       "CRUD matrix hanya memuat operasi yang terhubung ke data object melalui bukti backend yang didukung.",
