@@ -203,6 +203,8 @@ async function validateDocumentInput(
   if (!isRecordWithExactFields(commonArtifact, ["ccm", "contentSha256"]) || typeof commonArtifact.contentSha256 !== "string") {
     invalidSnapshot();
   }
+  await new Promise<void>(resolve => setImmediate(resolve));
+  signal.throwIfAborted();
   const canonicalCcm = canonicalizeCcm(commonArtifact.ccm, sourceBytes);
   if (!canonicalCcm.ok || canonicalCcm.sha256 !== commonArtifact.contentSha256 ||
       canonicalCcm.value.snapshot.repository !== target.repositoryFullName ||
@@ -224,17 +226,19 @@ async function validateDocumentInput(
     invalidSnapshot();
   }
   if (typeof ckgJson !== "string") invalidSnapshot();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  signal.throwIfAborted();
   const ckg = parseCanonicalCkg(ckgJson, sourceBytes, graphArtifact.contentSha256);
-  const graphCcm = ckg.ok ? canonicalizeCcm(ckg.value.ccm, sourceBytes) : null;
   if (!ckg.ok || ckg.value.configurationHash !== target.configurationHash ||
       ckg.value.ccm.snapshot.repository !== target.repositoryFullName ||
       ckg.value.ccm.snapshot.branch !== target.branchName ||
       ckg.value.ccm.snapshot.commitSha !== target.commitSha ||
-      !graphCcm?.ok || canonicalCcm.sha256 !== graphCcm.sha256 ||
       !sameJson(canonicalCcm.value, ckg.value.ccm)) {
     invalidSnapshot();
   }
 
+  await new Promise<void>(resolve => setImmediate(resolve));
+  signal.throwIfAborted();
   const document = projectArchitectureDocument(ckg.json, sourceBytes, ckg.sha256);
   if (!document.ok || document.value.configurationHash !== target.configurationHash ||
       document.value.snapshot.repository !== target.repositoryFullName ||

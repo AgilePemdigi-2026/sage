@@ -275,11 +275,31 @@ export function createEdgeId(input: EdgeIdInput): string {
 }
 
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const lineStartsBySource = new WeakMap<Uint8Array, number[]>();
+
+function lineStartsFor(source: Uint8Array): number[] {
+  let starts = lineStartsBySource.get(source);
+  if (!starts) {
+    starts = [0];
+    for (let index = 0; index < source.byteLength; index += 1) {
+      if (source[index] === 0x0a) starts.push(index + 1);
+    }
+    lineStartsBySource.set(source, starts);
+  }
+  return starts;
+}
 
 function positionAt(source: Uint8Array, byteOffset: number): { line: number; column: number } {
-  const prefix = utf8Decoder.decode(source.subarray(0, byteOffset));
-  const lines = prefix.split("\n");
-  return { line: lines.length, column: Array.from(lines.at(-1) ?? "").length + 1 };
+  const starts = lineStartsFor(source);
+  let low = 0;
+  let high = starts.length;
+  while (low + 1 < high) {
+    const mid = (low + high) >>> 1;
+    if (starts[mid]! <= byteOffset) low = mid;
+    else high = mid;
+  }
+  const linePrefix = utf8Decoder.decode(source.subarray(starts[low]!, byteOffset));
+  return { line: low + 1, column: Array.from(linePrefix).length + 1 };
 }
 
 function compareStrings(left: string, right: string): number {

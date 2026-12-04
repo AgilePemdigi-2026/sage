@@ -76,6 +76,11 @@ const ERROR_GUIDANCE: Record<string, ErrorGuidance> = {
     summary: "Proses analisis atau pengunduhan snapshot melebihi batas waktu server.",
     nextStep: "Ulangi analisis dari halaman ini. Jika terus berulang, periksa ukuran repository.",
   },
+  WORKER_INTERRUPTED: {
+    title: "Proses worker terputus saat analisis berjalan",
+    summary: "Worker sempat terhenti (misalnya karena restart deploy, batas memori, atau tahap validasi yang sangat berat).",
+    nextStep: "Jalankan ulang analisis pada commit yang sama.",
+  },
   SNAPSHOT_INVALID: {
     title: "Snapshot repository tidak valid",
     summary: "Struktur arsip atau verifikasi integritas snapshot gagal divalidasi.",

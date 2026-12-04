@@ -222,17 +222,20 @@ async function publishFromStages(
   }
   const graphJson = JSON.stringify(graphArtifact.graph);
   if (typeof graphJson !== "string") throw new Error("Trusted knowledge-graph output is not serializable.");
+  await new Promise<void>(resolve => setImmediate(resolve));
+  signal.throwIfAborted();
   const graph = parseCanonicalCkg(graphJson, bytes, graphArtifact.contentSha256);
   if (!graph.ok) throw new Error("Knowledge graph is not canonical for the source snapshot.");
-  const graphCcm = canonicalizeCcm(graph.value.ccm, bytes);
   if (graph.value.ccm.snapshot.repository !== context.target.repositoryFullName ||
       graph.value.ccm.snapshot.branch !== context.target.branchName ||
       graph.value.ccm.snapshot.commitSha.toLowerCase() !== context.target.commitSha.toLowerCase() ||
       graph.value.configurationHash !== context.target.configurationHash ||
-      !graphCcm.ok || graphCcm.sha256 !== commonCcm.sha256 || graphCcm.json !== commonCcm.json) {
+      !sameJson(graph.value.ccm, commonCcm.value)) {
     throw new Error("Knowledge graph does not match its common code model or queued target.");
   }
 
+  await new Promise<void>(resolve => setImmediate(resolve));
+  signal.throwIfAborted();
   const document = projectArchitectureDocument(graph.json, bytes, graph.sha256);
   if (!document.ok) throw new Error("Architecture document cannot be projected from the canonical graph.");
   verifyDocumentStageArtifacts(context, graph.sha256, document);
