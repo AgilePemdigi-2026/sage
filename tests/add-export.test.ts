@@ -252,7 +252,7 @@ test("Application Cooperation PDF shows a connected high-level view without endp
   assert.equal((diagrams.match(/\\node\[appcomponentnode\]/gu) ?? []).length + (diagrams.match(/\\node\[appservicenode\]/gu) ?? []).length, 8, "each connected component/service appears once rather than once per edge");
   assert.equal((diagrams.match(/\\clearpage/gu) ?? []).length, 0, "the core application view does not split into endpoint-style continuation pages");
   assert.ok(diagrams.includes("ArchiMate Application Cooperation Viewpoint") && diagrams.includes("{Diamond[fill=gray!80!black]}-") && diagrams.includes("-{Stealth[open]}"), "the view is named correctly and uses native composition and serving markers");
-  assert.ok(diagrams.includes("Detailed source relationships remain in the corresponding catalog") && diagrams.includes("serves catalog feature"), "lower-level detail is pointed to in the catalog and repeated generic labels stay out of the diagram");
+  assert.ok(diagrams.includes("Detail relasi lengkap tetap tercatat pada katalog") && diagrams.includes("serves catalog feature"), "lower-level detail is pointed to in the catalog and repeated generic labels stay out of the diagram");
   assert.ok(!/\d+ lower-level or non-core relationship/u.test(diagrams), "large omission counts do not clutter the stakeholder view");
   assert.ok(!diagrams.includes("PROVEN") && !diagrams.includes("Composition: exposes interface"), "evidence confidence and verbose relationship text do not clutter the diagram");
 });
@@ -291,8 +291,8 @@ test("Information Structure PDF keeps only connected, source-confirmed data rela
   assert.equal((diagrams.match(/\\node\[datanode\]/gu) ?? []).length, core.elements.length, "each data object is drawn once, with no orphan catalog objects");
   assert.equal((diagrams.match(/\\clearpage/gu) ?? []).length, 0, "the view avoids repeated continuation pages");
   assert.ok(diagrams.includes("ArchiMate Information Structure Viewpoint") && diagrams.includes("\\draw[draw=gray!80!black,thick]"), "the information structure view uses the plain ArchiMate association notation");
-  const figureContent = diagrams.slice(0, diagrams.indexOf("The compact register lists"));
-  assert.ok(diagrams.includes("Detailed source relationships remain in the corresponding catalog") && !figureContent.includes("links entity 0"), "the diagram omits repetitive association labels and points to source detail in the catalog");
+  const figureContent = diagrams.slice(0, diagrams.indexOf("Daftar ringkas di bawah ini"));
+  assert.ok(diagrams.includes("Detail relasi lengkap tetap tercatat pada katalog") && !figureContent.includes("links entity 0"), "the diagram omits repetitive association labels and points to source detail in the catalog");
   assert.ok(!diagrams.includes("\\begin{landscape}"), "data views keep page headings and numbers upright");
 });
 

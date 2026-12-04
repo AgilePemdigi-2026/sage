@@ -23,15 +23,28 @@ function breakableTex(value: string): string {
   return value.replace(CONTROL_CHARS, " ").split(/(\s+)/u).map(token => {
     if (!token) return "";
     if (/^\s+$/u.test(token)) return " ";
-    const characters = Array.from(token);
-    return characters.map((character, index) => {
-      const escaped = tex(character);
-      const punctuationBreak = /[\/._-]/u.test(character);
-      // Permit a line break inside long names and identifiers before TeX has
-      // to push them through a narrow catalog cell or past its border.
-      const minimum = /^[A-Z0-9]+$/u.test(token) ? 9 : 12;
-      const wordBreak = characters.length >= minimum && (index + 1) % 5 === 0 && index < characters.length - 2;
-      return escaped + (punctuationBreak || wordBreak ? "\\allowbreak{}" : "");
+    return token.split(/([\/._-])/u).map(segment => {
+      if (!segment) return "";
+      if (/^[\/._-]$/u.test(segment)) return tex(segment) + "\\allowbreak{}";
+      const characters = Array.from(segment);
+      if (characters.length < 18) return tex(segment);
+      return characters.map((character, index) => {
+        const escaped = tex(character);
+        const wordBreak = (index + 1) % 8 === 0 && index < characters.length - 3;
+        return escaped + (wordBreak ? "\\allowbreak{}" : "");
+      }).join("");
+    }).join("");
+  }).join("");
+}
+
+function proseTex(value: string): string {
+  return value.replace(CONTROL_CHARS, " ").split(/(\s+)/u).map(token => {
+    if (!token) return "";
+    if (/^\s+$/u.test(token)) return " ";
+    return token.split(/([\/_])/u).map(segment => {
+      if (!segment) return "";
+      if (/^[\/_]$/u.test(segment)) return tex(segment) + "\\allowbreak{}";
+      return tex(segment);
     }).join("");
   }).join("");
 }
@@ -56,14 +69,15 @@ function evidence(spans: EvidenceSpan[], makeUrl: LatexEvidenceUrlBuilder): stri
   return links.join("\\newline ");
 }
 
-function table(headers: string[], rows: string[][], widths: string[]): string {
+function table(headers: string[], rows: string[][], widths: string[], alignments?: ("c" | "l")[]): string {
   const weights = widths.map(width => Number.parseFloat(width));
   const total = weights.reduce((sum, weight) => sum + weight, 0);
   // Reserve both sides of each cell plus one rule per boundary before distributing the content width.
   const overhead = `${widths.length * 2}\\tabcolsep-${widths.length + 1}\\arrayrulewidth-1pt`;
-  const spec = weights.map(weight => {
+  const spec = weights.map((weight, index) => {
     const fraction = Math.floor(weight / total * 100_000) / 100_000;
-    return `>{\\centering\\arraybackslash}p{${fraction}\\dimexpr\\linewidth-${overhead}\\relax}`;
+    const align = alignments?.[index] === "l" ? "\\raggedright" : "\\centering";
+    return `>{${align}\\arraybackslash}p{${fraction}\\dimexpr\\linewidth-${overhead}\\relax}`;
   }).join("|");
   const renderRow = (row: string[]) => row.join(" & ") + " \\\\ \\hline";
   const renderHeader = (row: string[]) => row.join(" & ") + " \\\\ \\hline";
@@ -246,7 +260,25 @@ function conciseRelationshipRows(view: CoreBaselineView, elements: ReadonlyMap<s
 }
 
 function coreViewNote(): string {
-  return "This view shows only core source-supported relationships. Detailed source relationships remain in the corresponding catalog and relationship register.";
+  return "Diagram ini hanya menampilkan relasi inti yang didukung bukti source. Detail relasi lengkap tetap tercatat pada katalog dan daftar relasi terkait.";
+}
+
+function compactCoverageNotes(notes: readonly string[]): string[] {
+  const pythonBranchPattern = /^Handler (.+?) contains a conditional or error branch; this first Python adapter records the entry and direct data references but does not project decision outcomes\.$/u;
+  const pythonHandlers: string[] = [];
+  const other: string[] = [];
+  for (const note of notes) {
+    const match = pythonBranchPattern.exec(note);
+    if (match) pythonHandlers.push(match[1]!);
+    else other.push(note);
+  }
+  if (pythonHandlers.length >= 3) {
+    const sample = pythonHandlers.slice(0, 4).join(", ");
+    const rest = pythonHandlers.length - 4;
+    const summary = `Sebanyak ${pythonHandlers.length} handler Python memiliki percabangan kondisional atau error (${sample}${rest > 0 ? `, dan ${rest} lainnya` : ""}); adapter Python saat ini mencatat titik masuk serta referensi data langsung tanpa memproyeksikan hasil cabang keputusan.`;
+    return [summary, ...other];
+  }
+  return [...notes];
 }
 
 /** Render the same ADD model and section structure as the workspace and Markdown export. */
@@ -261,7 +293,7 @@ export function createAddLatex(model: AddBaselineModel, overlay: AddReviewOverla
   const applicationView = projectCoreBaselineView(model, "applicationCooperation");
   const entities = model.catalogs.dataEntities.flatMap(row => {
     const element = elements.get(row.elementId);
-    return element ? [[breakableTex(element.name), breakableTex(element.featureGroup ?? ""), breakableTex(mapping("dataAccess", element.id)), breakableTex(row.description ?? ""), evidence(element.evidence, makeEvidenceUrl)]] : [];
+    return element ? [[breakableTex(element.name), breakableTex(element.featureGroup ?? ""), breakableTex(mapping("dataAccess", element.id)), proseTex(row.description ?? ""), evidence(element.evidence, makeEvidenceUrl)]] : [];
   });
   const crud = model.matrices.applicationData.map(row => ({
     application: breakableTex(elements.get(row.applicationId)?.name ?? row.applicationId),
@@ -271,19 +303,30 @@ export function createAddLatex(model: AddBaselineModel, overlay: AddReviewOverla
   })).filter(row => row.operations).map(row => [row.application, row.data, breakableTex(row.operations), row.evidence]);
   const portfolio = sourceBackedApplicationPortfolio(model).flatMap(row => {
     const element = elements.get(row.elementId);
-    return element ? [[breakableTex(element.name), "Baseline", breakableTex(row.description ?? ""), evidence(element.evidence, makeEvidenceUrl)]] : [];
+    return element ? [[breakableTex(element.name), "Baseline", proseTex(row.description ?? ""), evidence(element.evidence, makeEvidenceUrl)]] : [];
   });
-  const functions = model.elements.filter(element => element.type === "ApplicationFunction" || element.type === "ApplicationService").map(element => [
-    breakableTex(mapping("application", element.id)), breakableTex(element.featureGroup ?? ""), breakableTex(element.name),
-    breakableTex(element.description ?? ""), evidence(element.evidence, makeEvidenceUrl),
-  ]);
+  const seenFunctions = new Set<string>();
+  const orderedFunctionElements = [
+    ...model.elements.filter(element => element.type === "ApplicationFunction"),
+    ...model.elements.filter(element => element.type === "ApplicationService"),
+  ];
+  const functions = orderedFunctionElements.flatMap(element => {
+    const appLabel = mapping("application", element.id);
+    const dedupeKey = `${(element.featureGroup ?? "").trim().toLowerCase()}::${element.name.trim().toLowerCase()}`;
+    if (element.type === "ApplicationService" && seenFunctions.has(dedupeKey) && !appLabel && !element.description) return [];
+    seenFunctions.add(dedupeKey);
+    return [[
+      breakableTex(appLabel), breakableTex(element.featureGroup ?? ""), breakableTex(element.name),
+      proseTex(element.description ?? ""), evidence(element.evidence, makeEvidenceUrl),
+    ]];
+  });
   const interfaces = model.catalogs.interfaces.flatMap(row => {
     const element = elements.get(row.elementId);
     return element ? [[breakableTex(element.name), breakableTex(row.protocol ?? ""), breakableTex(row.contract ?? ""), breakableTex(mapping("provider", element.id)), breakableTex(mapping("consumer", element.id)), evidence(element.evidence, makeEvidenceUrl)]] : [];
   });
   const interactions = model.matrices.applicationInteractions.map(row => [
     breakableTex(elements.get(row.sourceApplicationId)?.name ?? row.sourceApplicationId), breakableTex(elements.get(row.targetApplicationId)?.name ?? row.targetApplicationId),
-    breakableTex(row.mechanism), evidence(row.evidence, makeEvidenceUrl),
+    proseTex(row.mechanism), evidence(row.evidence, makeEvidenceUrl),
   ]);
   const outline = PHASE_C_ADD;
   const generatedDate = addExportGeneratedDate(metadata);
@@ -292,7 +335,10 @@ export function createAddLatex(model: AddBaselineModel, overlay: AddReviewOverla
     if (!count) return `${tex(narrative)}`;
     const first = `\\ref{fig:${view}-1}`;
     const figureRange = count > 1 ? `Gambar~${first} sampai Gambar~\\ref{fig:${view}-${count}}` : `Gambar~${first}`;
-    return `${figureRange} memperlihatkan bahwa ${tex(narrative)}`;
+    const lowered = narrative.length > 1 && /^[A-Z][a-z]/u.test(narrative)
+      ? narrative.charAt(0).toLowerCase() + narrative.slice(1)
+      : narrative;
+    return `${figureRange} memperlihatkan bahwa ${tex(lowered)}`;
   };
   const dataSections: string[] = [];
   if (included.has(PHASE_C_ADD.sections.dataBaseline.id)) dataSections.push(
@@ -300,64 +346,72 @@ export function createAddLatex(model: AddBaselineModel, overlay: AddReviewOverla
     `${tex(model.narratives.dataBaseline)}`,
   );
   if (included.has(PHASE_C_ADD.sections.businessDataModel.id)) dataSections.push(
+    "\\Needspace{9\\baselineskip}",
     section(PHASE_C_ADD.sections.businessDataModel.id, PHASE_C_ADD.sections.businessDataModel.title),
-    table(["Data entity", "Group", "Application access", "Description", "Evidence"], entities, ["2.5cm", "2cm", "2.3cm", "3.2cm", "4.5cm"]),
+    table(["Data entity", "Group", "Application access", "Description", "Evidence"], entities, ["2.3cm", "2.0cm", "2.3cm", "4.0cm", "3.9cm"], ["c", "c", "c", "l", "c"]),
   );
   if (included.has(PHASE_C_ADD.sections.logicalSchema.id)) dataSections.push(
+    "\\Needspace{9\\baselineskip}",
     section(PHASE_C_ADD.sections.logicalSchema.id, PHASE_C_ADD.sections.logicalSchema.title),
-    "Attributes and relations declared in a schema or backend model. Multiplicity describes the field on the declaring entity.",
+    "Atribut dan relasi yang dideklarasikan pada skema atau model backend. Multiplisitas menyatakan kardinalitas field pada entitas terkait.",
     table(["Entity", "Field", "Kind", "Type / target", "Multiplicity", "Evidence"], logicalSchemaRows(model).map(row =>
       [row.entity, row.name, row.kind, row.type, row.multiplicity].map(breakableTex).concat(evidence([row.evidence], makeEvidenceUrl))),
-    ["2.3cm", "2.2cm", "2.0cm", "2.6cm", "2.1cm", "2.6cm"]),
+    ["2.2cm", "2.7cm", "1.7cm", "2.4cm", "1.9cm", "2.9cm"]),
   );
   if (included.has(PHASE_C_ADD.sections.logicalDataModel.id)) dataSections.push(
-    "\\Needspace{13cm}", section(PHASE_C_ADD.sections.logicalDataModel.id, PHASE_C_ADD.sections.logicalDataModel.title),
+    "\\Needspace{18cm}", section(PHASE_C_ADD.sections.logicalDataModel.id, PHASE_C_ADD.sections.logicalDataModel.title),
     `${tex(addViewNarratives(model, "dataStructure").introduction)}`,
-    "\\par\\smallskip{\\footnotesize The view shows source-supported data objects and associations.}",
+    "\\par\\smallskip{\\footnotesize Tampilan ini menyajikan data object dan relasi asosiasi yang terbukti dari source code.}",
     "\\setcounter{figure}{0}", `{\\footnotesize ${tex(coreViewNote())}}`,
     diagramPages(dataView, "dataStructure", "Information Structure Viewpoint"),
     diagramInterpretation("dataStructure", dataView, addViewNarratives(model, "dataStructure").interpretation),
-    "The compact register lists only the relationships shown in this view.", "\\Needspace{6cm}",
+    "Daftar ringkas di bawah ini hanya memuat relasi yang ditampilkan pada diagram.", "\\Needspace{6cm}",
     table(["Source", "Relationship", "Target", "Evidence"], conciseRelationshipRows(dataView, elements, makeEvidenceUrl), ["2.4cm", "4.7cm", "2.4cm", "3.5cm"]),
   );
   if (crud.length) dataSections.push(
+    "\\Needspace{9\\baselineskip}",
     section(PHASE_C_ADD.sections.dataCrudMatrix.id, PHASE_C_ADD.sections.dataCrudMatrix.title),
-    "Only operations supported by source evidence are listed; a missing operation is not represented as a negative fact.",
+    "Hanya operasi yang terbukti dari source code yang dicantumkan; ketiadaan operasi tidak berarti operasi tersebut tidak ada pada sistem berjalan.",
     table(["Application component", "Data entity", "Detected operations", "Evidence"], crud, ["3.5cm", "3cm", "3.2cm", "4.8cm"]),
   );
   const appSections: string[] = [];
   if (included.has(PHASE_C_ADD.sections.applicationDesign.id)) appSections.push(
-    applicationView.relationships.length ? "\\Needspace{13cm}" : "\\Needspace{3cm}",
+    applicationView.relationships.length ? "\\Needspace{18cm}" : "\\Needspace{5\\baselineskip}",
     section(PHASE_C_ADD.sections.applicationDesign.id, PHASE_C_ADD.sections.applicationDesign.title),
     `${tex(model.narratives.applicationBaseline)}`, "\\medskip",
   );
   if (included.has(PHASE_C_ADD.sections.applicationDesign.id) && applicationView.relationships.length) appSections.push(
     `${tex(addViewNarratives(model, "applicationCooperation").introduction)}`,
-    "\\par\\smallskip{\\footnotesize The view shows source-supported application components and relationships.}",
+    "\\par\\smallskip{\\footnotesize Tampilan ini menyajikan komponen aplikasi, layanan, dan relasi yang terbukti dari source code.}",
     "\\setcounter{figure}{0}", `{\\footnotesize ${tex(coreViewNote())}}`,
     diagramPages(applicationView, "applicationCooperation", "Application Cooperation Viewpoint"),
+    "\\Needspace{4\\baselineskip}",
     diagramInterpretation("applicationCooperation", applicationView, addViewNarratives(model, "applicationCooperation").interpretation),
-    "The compact register lists only the relationships shown in this view.", "\\Needspace{6cm}",
+    "Daftar ringkas di bawah ini hanya memuat relasi yang ditampilkan pada diagram.", "\\Needspace{6cm}",
     table(["Source", "Relationship", "Target", "Evidence"], conciseRelationshipRows(applicationView, elements, makeEvidenceUrl), ["2.4cm", "4.7cm", "2.4cm", "3.5cm"]),
   );
   if (included.has(PHASE_C_ADD.sections.applicationCatalog.id)) appSections.push(
+    "\\Needspace{9\\baselineskip}",
     section(PHASE_C_ADD.sections.applicationCatalog.id, PHASE_C_ADD.sections.applicationCatalog.title),
-    table(["Application component", "State", "Description", "Evidence"], portfolio, ["3.3cm", "1.7cm", "4.3cm", "4.8cm"]),
+    table(["Application component", "State", "Description", "Evidence"], portfolio, ["2.8cm", "1.7cm", "5.2cm", "4.4cm"], ["c", "c", "l", "c"]),
   );
   if (included.has(PHASE_C_ADD.sections.logicalApplicationComponents.id)) appSections.push(
+    "\\Needspace{9\\baselineskip}",
     section(PHASE_C_ADD.sections.logicalApplicationComponents.id, PHASE_C_ADD.sections.logicalApplicationComponents.title),
-    table(["Application", "Feature group", "Function / service", "Description", "Evidence"], functions, ["2.15cm", "2.85cm", "2.4cm", "3.1cm", "3.6cm"]),
+    table(["Application", "Feature group", "Function / service", "Description", "Evidence"], functions, ["2.3cm", "2.6cm", "2.4cm", "3.7cm", "3.2cm"], ["c", "c", "c", "l", "c"]),
   );
   if (included.has(PHASE_C_ADD.sections.interfaceCatalog.id)) appSections.push(
+    "\\Needspace{9\\baselineskip}",
     section(PHASE_C_ADD.sections.interfaceCatalog.id, PHASE_C_ADD.sections.interfaceCatalog.title),
-    table(["Interface", "Protocol", "Contract", "Provider", "Consumer", "Evidence"], interfaces, ["2.6cm", "1.4cm", "2.5cm", "2.3cm", "2.3cm", "2.6cm"]),
+    table(["Interface", "Protocol", "Contract", "Provider", "Consumer", "Evidence"], interfaces, ["2.8cm", "1.3cm", "2.7cm", "2.5cm", "2.0cm", "2.4cm"]),
   );
   if (included.has(PHASE_C_ADD.sections.applicationInteractions.id)) appSections.push(
+    "\\Needspace{9\\baselineskip}",
     section(PHASE_C_ADD.sections.applicationInteractions.id, PHASE_C_ADD.sections.applicationInteractions.title),
-    "Communication between separately identified applications is shown only when the source establishes the mechanism.",
-    table(["Source application", "Target application", "Mechanism", "Evidence"], interactions, ["3.2cm", "3.2cm", "3.2cm", "4.5cm"]),
+    "Komunikasi antar-aplikasi yang teridentifikasi terpisah hanya ditampilkan bila mekanismenya terbukti pada source code.",
+    table(["Source application", "Target application", "Mechanism", "Evidence"], interactions, ["3.2cm", "3.2cm", "3.6cm", "4.1cm"], ["c", "c", "l", "c"]),
   );
-  const coverageNotes = addAnalyzerCoverageNotes(model);
+  const coverageNotes = compactCoverageNotes(addAnalyzerCoverageNotes(model));
   return [
     "\\documentclass[12pt,a4paper,oneside]{report}",
     "\\PassOptionsToPackage{table}{xcolor}",
