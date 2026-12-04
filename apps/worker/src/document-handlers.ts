@@ -5,7 +5,7 @@ import { database, persistCanonicalDocument } from "@sage/database";
 import type { PrismaClient } from "../../../packages/database/generated/client.ts";
 import { snapshotAnalysisJobClaim, type AnalysisJobClaim } from "../../../packages/database/src/queue.ts";
 import type { AnalysisStageTargetContext } from "../../../packages/database/src/stages.ts";
-import { projectArchitectureDocument } from "@sage/documents/model";
+import { projectVerifiedArchitectureDocument } from "@sage/documents/model";
 import { parseSnapshotArchive } from "./snapshot/archive.ts";
 import { readSnapshotArchive } from "./snapshot/storage.ts";
 import {
@@ -179,7 +179,7 @@ interface ValidatedDocumentInput {
   readonly ckgJson: string;
   readonly ckgSha256: string;
   readonly sourceBytes: Readonly<Record<string, Uint8Array>>;
-  readonly document: Extract<ReturnType<typeof projectArchitectureDocument>, { ok: true }>;
+  readonly document: Extract<ReturnType<typeof projectVerifiedArchitectureDocument>, { ok: true }>;
   readonly context: DocumentArtifactContext;
 }
 
@@ -239,7 +239,7 @@ async function validateDocumentInput(
 
   await new Promise<void>(resolve => setImmediate(resolve));
   signal.throwIfAborted();
-  const document = projectArchitectureDocument(ckg.json, sourceBytes, ckg.sha256);
+  const document = projectVerifiedArchitectureDocument(ckg);
   if (!document.ok || document.value.configurationHash !== target.configurationHash ||
       document.value.snapshot.repository !== target.repositoryFullName ||
       document.value.snapshot.branch !== target.branchName ||
@@ -256,13 +256,13 @@ function stageArtifact(
   input: ValidatedDocumentInput,
 ): AnalysisStageArtifact {
   const part = DOCUMENT_PARTS[key];
-  return JSON.parse(JSON.stringify({
+  return {
     kind: key,
     artifact: input.document.value[part],
     ckgSha256: input.ckgSha256,
     documentSha256: input.document.sha256,
     context: input.context,
-  })) as AnalysisStageArtifact;
+  } as unknown as AnalysisStageArtifact;
 }
 
 function verifyStageArtifact(
@@ -335,7 +335,7 @@ export function createDocumentStageHandlers(options: {
       if (!stored || typeof stored.id !== "string" || stored.id.trim().length === 0 || stored.contentHash !== input.document.sha256) {
         throw new Error("Persistensi architecture document tidak dikonfirmasi.");
       }
-      return JSON.parse(JSON.stringify({
+      return {
         document: input.document.value,
         canonicalJson: input.document.json,
         documentId: stored.id,
@@ -343,7 +343,7 @@ export function createDocumentStageHandlers(options: {
         ckgSha256: input.ckgSha256,
         documentSha256: input.document.sha256,
         context: input.context,
-      })) as AnalysisStageArtifact;
+      } as unknown as AnalysisStageArtifact;
     },
   };
 }

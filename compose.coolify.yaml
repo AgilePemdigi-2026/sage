@@ -64,6 +64,7 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-}
       NEXT_TELEMETRY_DISABLED: "1"
+      NODE_OPTIONS: "--max-old-space-size=512"
       STORAGE_ROOT: /app/storage
       CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?Set CREDENTIAL_ENCRYPTION_KEY in the operator environment or private env file}
       AUTH_BASE_URL: ${AUTH_BASE_URL:?Set AUTH_BASE_URL to the public HTTPS origin}
@@ -95,6 +96,7 @@ services:
     environment:
       <<: *database-environment
       PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+      NODE_OPTIONS: "--max-old-space-size=1400"
       STORAGE_ROOT: /app/storage
       AUTH_BASE_URL: ${AUTH_BASE_URL:?Set AUTH_BASE_URL to the public HTTPS origin}
       CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?Set CREDENTIAL_ENCRYPTION_KEY in the operator environment or private env file}

@@ -55,7 +55,7 @@ export function createCkgStageHandlers(options: {
       const bytes = await sources(context, signal);
       const canonical = canonicalizeStageCcm(context.previousStages.STATIC_ANALYSIS, bytes, context.target);
       signal.throwIfAborted();
-      return JSON.parse(JSON.stringify({ ccm: canonical.value, contentSha256: canonical.sha256 })) as AnalysisStageArtifact;
+      return { ccm: canonical.value, contentSha256: canonical.sha256 } as unknown as AnalysisStageArtifact;
     },
     async KNOWLEDGE_GRAPH(context, signal) {
       const bytes = await sources(context, signal);
@@ -68,7 +68,7 @@ export function createCkgStageHandlers(options: {
       });
       signal.throwIfAborted();
       if (!stored || stored.contentHash !== graph.sha256) throw new Error("Persistensi graph tidak dikonfirmasi.");
-      return JSON.parse(JSON.stringify({ graph: graph.value, contentSha256: graph.sha256, graphBundleId: stored.id })) as AnalysisStageArtifact;
+      return { graph: graph.value, contentSha256: graph.sha256, graphBundleId: stored.id } as unknown as AnalysisStageArtifact;
     },
   };
 }

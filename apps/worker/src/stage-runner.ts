@@ -183,14 +183,18 @@ function cloneArtifact(value: unknown, active = new Set<object>()): AnalysisStag
   }
 }
 
+const binaryFreeFrozen = new WeakSet<object>();
+
 function freezeArtifact<T extends AnalysisStageArtifact>(value: T): T {
   if (value === null || typeof value !== "object" || value instanceof Uint8Array) return value;
+  if (Object.isFrozen(value)) return value;
   for (const child of Object.values(value)) freezeArtifact(child);
   return Object.freeze(value);
 }
 
 function containsBinary(value: unknown): boolean {
   if (value === null || typeof value !== "object") return false;
+  if (binaryFreeFrozen.has(value)) return false;
   if (value instanceof Uint8Array) return true;
   if (Array.isArray(value)) return value.some(containsBinary);
   return Object.values(value).some(containsBinary);
@@ -204,7 +208,16 @@ function handlerContext(
   const configuration = freezeArtifact(cloneArtifact(input.configuration)) as ReadonlyJsonValue;
   const previousStages: Partial<Record<AnalysisStageKey, AnalysisStageArtifact>> = Object.create(null) as Partial<Record<AnalysisStageKey, AnalysisStageArtifact>>;
   for (const [key, output] of outputs) {
-    previousStages[key] = Object.isFrozen(output) && !containsBinary(output) ? output : freezeArtifact(cloneArtifact(output));
+    if (output !== null && typeof output === "object" && binaryFreeFrozen.has(output)) {
+      previousStages[key] = output;
+    } else if (Object.isFrozen(output) && !containsBinary(output)) {
+      if (output !== null && typeof output === "object") binaryFreeFrozen.add(output);
+      previousStages[key] = output;
+    } else {
+      const frozen = freezeArtifact(cloneArtifact(output));
+      if (frozen !== null && typeof frozen === "object" && !containsBinary(frozen)) binaryFreeFrozen.add(frozen);
+      previousStages[key] = frozen;
+    }
   }
   Object.freeze(previousStages);
   return Object.freeze({
@@ -348,7 +361,10 @@ export async function runAnalysisStages(
       let output: AnalysisStageArtifact | void;
       try {
         output = await invokeHandler(handler, handlerContext(persistedInput, outputs), controller.signal);
-        if (output !== undefined) output = freezeArtifact(cloneArtifact(output));
+        if (output !== undefined) {
+          output = freezeArtifact(cloneArtifact(output));
+          if (output !== null && typeof output === "object" && !containsBinary(output)) binaryFreeFrozen.add(output);
+        }
       } catch (error) {
         if (abortCause === "LEASE_LOST" || abortCause === "LEASE_UNVERIFIED") break;
         const failureCode = abortCause === "TIMEOUT"

@@ -1,7 +1,7 @@
 import { snapshotManifest } from "./snapshot/selection.ts";
 import { readFileSync } from "node:fs";
 import { canonicalizeCcm, parseCanonicalCkg } from "@sage/contracts";
-import { projectArchitectureDocument } from "@sage/documents/model";
+import { projectVerifiedArchitectureDocument } from "@sage/documents/model";
 import { buildSemanticModel } from "@sage/documents/semantic";
 import type { PrismaClient } from "../../../packages/database/generated/client.ts";
 import { publishAnalysisResult } from "../../../packages/database/src/publication.ts";
@@ -144,7 +144,7 @@ function documentContext(context: AnalysisStageContext): Record<string, unknown>
 function verifyDocumentStageArtifacts(
   context: AnalysisStageContext,
   ckgSha256: string,
-  document: Extract<ReturnType<typeof projectArchitectureDocument>, { ok: true }>,
+  document: Extract<ReturnType<typeof projectVerifiedArchitectureDocument>, { ok: true }>,
 ): void {
   const stageContext = documentContext(context);
   for (const key of Object.keys(DOCUMENT_PARTS) as Array<keyof typeof DOCUMENT_PARTS>) {
@@ -236,7 +236,7 @@ async function publishFromStages(
 
   await new Promise<void>(resolve => setImmediate(resolve));
   signal.throwIfAborted();
-  const document = projectArchitectureDocument(graph.json, bytes, graph.sha256);
+  const document = projectVerifiedArchitectureDocument(graph);
   if (!document.ok) throw new Error("Architecture document cannot be projected from the canonical graph.");
   verifyDocumentStageArtifacts(context, graph.sha256, document);
   if (!hasExactFields(documentArtifact, ["document", "canonicalJson", "documentId", "contentHash", "ckgSha256", "documentSha256", "context"]) ||
@@ -294,7 +294,7 @@ export function createAnalysisPipeline(options: AnalysisPipelineOptions): Analys
     if (Object.keys(handlers).length !== ANALYSIS_STAGE_DEFINITIONS.length) throw new Error("Trusted stage composition is incomplete.");
     return runAnalysisStages(options.db, claim, handlers, {
       signal,
-      leaseDurationMs: options.leaseDurationMs,
+      leaseDurationMs: options.leaseDurationMs ?? 90_000,
       executionTimeoutMs: ANALYSIS_TIMEOUT_MS,
       externalAbortFailureCode: "WORKER_INTERRUPTED",
       publish: (context, publishSignal) => publishFromStages(options.db, options.storageRoot, claim, context, publishSignal),

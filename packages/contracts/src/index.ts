@@ -519,7 +519,7 @@ function validateCcmUnsafe(input: unknown, sources: Readonly<Record<string, Uint
     limitations.push(raw as unknown as CcmLimitation);
   }
 
-  return structuredClone({
+  return {
     schemaVersion: SCHEMA_VERSION,
     snapshot: input.snapshot,
     provenance: input.provenance,
@@ -527,13 +527,13 @@ function validateCcmUnsafe(input: unknown, sources: Readonly<Record<string, Uint
     nodes,
     edges,
     limitations,
-  }) as unknown as CcmV1;
+  } as unknown as CcmV1;
 }
 
 /** Validate unknown JSON plus the exact snapshot bytes used to produce it. */
 export function validateCcm(input: unknown, sourceBytes: Readonly<Record<string, Uint8Array>>): CcmValidationResult {
   try {
-    return { ok: true, value: validateCcmUnsafe(input, sourceBytes) };
+    return { ok: true, value: structuredClone(validateCcmUnsafe(input, sourceBytes)) };
   } catch (error) {
     return { ok: false, errorCode: error instanceof ContractFailure ? error.code : "CCM_INPUT_INVALID" };
   }
@@ -585,9 +585,13 @@ function sortJsonObject(value: Record<string, JsonValue>): Record<string, JsonVa
 
 /** Canonical JSON/hash cover only CCM v1 fields; event/job metadata belongs outside this payload. */
 export function canonicalizeCcm(input: unknown, sourceBytes: Readonly<Record<string, Uint8Array>>): CanonicalCcmResult {
-  const validation = validateCcm(input, sourceBytes);
-  if (!validation.ok) return validation;
-  const value = canonicalModel(validation.value);
+  let validated: CcmV1;
+  try {
+    validated = validateCcmUnsafe(input, sourceBytes);
+  } catch (error) {
+    return { ok: false, errorCode: error instanceof ContractFailure ? error.code : "CCM_INPUT_INVALID" };
+  }
+  const value = canonicalModel(validated);
   const json = JSON.stringify(value);
   return { ok: true, value, json, sha256: digest(json) };
 }
