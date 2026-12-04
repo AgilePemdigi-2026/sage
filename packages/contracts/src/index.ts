@@ -275,22 +275,58 @@ export function createEdgeId(input: EdgeIdInput): string {
 }
 
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-const lineStartsBySource = new WeakMap<Uint8Array, number[]>();
+interface SourceLineIndex {
+  starts: number[];
+  validUtf8: boolean;
+  asciiOnly: boolean;
+  cpCheckpoints: Uint32Array | null;
+}
+const lineIndexBySource = new WeakMap<Uint8Array, SourceLineIndex>();
 
-function lineStartsFor(source: Uint8Array): number[] {
-  let starts = lineStartsBySource.get(source);
-  if (!starts) {
-    starts = [0];
-    for (let index = 0; index < source.byteLength; index += 1) {
-      if (source[index] === 0x0a) starts.push(index + 1);
+function lineIndexFor(source: Uint8Array): SourceLineIndex {
+  let index = lineIndexBySource.get(source);
+  if (!index) {
+    let validUtf8 = true;
+    try {
+      utf8Decoder.decode(source);
+    } catch {
+      validUtf8 = false;
     }
-    lineStartsBySource.set(source, starts);
+    const starts = [0];
+    let asciiOnly = true;
+    for (let i = 0; i < source.byteLength; i += 1) {
+      const byte = source[i]!;
+      if (byte === 0x0a) starts.push(i + 1);
+      else if (byte >= 0x80) asciiOnly = false;
+    }
+    let cpCheckpoints: Uint32Array | null = null;
+    if (validUtf8 && !asciiOnly) {
+      const checkpointCount = (source.byteLength >>> 8) + 1;
+      cpCheckpoints = new Uint32Array(checkpointCount);
+      let count = 0;
+      for (let i = 0; i < source.byteLength; i += 1) {
+        if ((i & 0xff) === 0) cpCheckpoints[i >>> 8] = count;
+        if ((source[i]! & 0xc0) !== 0x80) count += 1;
+      }
+    }
+    index = { starts, validUtf8, asciiOnly, cpCheckpoints };
+    lineIndexBySource.set(source, index);
   }
-  return starts;
+  return index;
 }
 
-function positionAt(source: Uint8Array, byteOffset: number): { line: number; column: number } {
-  const starts = lineStartsFor(source);
+function codePointsBefore(source: Uint8Array, cpCheckpoints: Uint32Array, byteOffset: number): number {
+  const block = byteOffset >>> 8;
+  let count = cpCheckpoints[block]!;
+  for (let i = block << 8; i < byteOffset; i += 1) {
+    if ((source[i]! & 0xc0) !== 0x80) count += 1;
+  }
+  return count;
+}
+
+/** Compute 1-based UTF-8 line and code-point column at a byte offset in O(log L). */
+export function utf8PositionAt(source: Uint8Array, byteOffset: number): { line: number; column: number } {
+  const { starts, validUtf8, asciiOnly, cpCheckpoints } = lineIndexFor(source);
   let low = 0;
   let high = starts.length;
   while (low + 1 < high) {
@@ -298,8 +334,23 @@ function positionAt(source: Uint8Array, byteOffset: number): { line: number; col
     if (starts[mid]! <= byteOffset) low = mid;
     else high = mid;
   }
-  const linePrefix = utf8Decoder.decode(source.subarray(starts[low]!, byteOffset));
-  return { line: low + 1, column: Array.from(linePrefix).length + 1 };
+  const lineStart = starts[low]!;
+  if (!validUtf8) {
+    const linePrefix = utf8Decoder.decode(source.subarray(lineStart, byteOffset));
+    return { line: low + 1, column: Array.from(linePrefix).length + 1 };
+  }
+  if (byteOffset < source.byteLength && (source[byteOffset]! & 0xc0) === 0x80) {
+    throw new TypeError("Invalid UTF-8 byte boundary.");
+  }
+  if (asciiOnly) {
+    return { line: low + 1, column: byteOffset - lineStart + 1 };
+  }
+  const column = codePointsBefore(source, cpCheckpoints!, byteOffset) - codePointsBefore(source, cpCheckpoints!, lineStart) + 1;
+  return { line: low + 1, column };
+}
+
+function positionAt(source: Uint8Array, byteOffset: number): { line: number; column: number } {
+  return utf8PositionAt(source, byteOffset);
 }
 
 function compareStrings(left: string, right: string): number {

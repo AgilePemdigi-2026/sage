@@ -217,6 +217,22 @@ function sourceLanguage(path: string): SourceLanguage | null {
   return null;
 }
 
+const MINIFIED_LINE_THRESHOLD_BYTES = 10_000;
+
+function hasMinifiedLine(bytes: Uint8Array): boolean {
+  let nonWhitespace = 0;
+  for (let index = 0; index < bytes.byteLength; index += 1) {
+    const byte = bytes[index]!;
+    if (byte === 0x0a) {
+      nonWhitespace = 0;
+    } else if (byte > 0x20) {
+      nonWhitespace += 1;
+      if (nonWhitespace > MINIFIED_LINE_THRESHOLD_BYTES) return true;
+    }
+  }
+  return false;
+}
+
 function exclusionReason(
   path: string,
   language: SourceLanguage | null,
@@ -232,6 +248,7 @@ function exclusionReason(
   if (/\.min\.(?:js|mjs|cjs)$/i.test(path)) return "MINIFIED_SOURCE";
   if (!language) return "UNSUPPORTED_EXTENSION";
   if (bytes.byteLength > maxSourceFileBytes) return "SOURCE_FILE_TOO_LARGE";
+  if (language === "javascript" && bytes.byteLength >= 16_384 && hasMinifiedLine(bytes)) return "MINIFIED_SOURCE";
   if (bytes.includes(0)) return "NUL_BYTE";
   if (bytes.some((byte) => (byte < 0x20 && byte !== 0x09 && byte !== 0x0a && byte !== 0x0c && byte !== 0x0d) || byte === 0x7f)) {
     return "BINARY_FILE";

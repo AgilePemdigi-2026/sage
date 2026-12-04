@@ -4,6 +4,7 @@ import {
   canonicalizeCcm,
   createEdgeId,
   createNodeId,
+  utf8PositionAt,
   type CcmNode,
   type CcmV1,
   type EdgeKind,
@@ -94,22 +95,8 @@ function byteMap(source: string): Uint32Array {
   }
   return offsets;
 }
-const resolverLineStarts = new WeakMap<Uint8Array, number[]>();
 function resolverPositionAt(bytes: Uint8Array, offset: number): { line: number; column: number } {
-  let starts = resolverLineStarts.get(bytes);
-  if (!starts) {
-    starts = [0];
-    for (let index = 0; index < bytes.length; index++) if (bytes[index] === 0x0a) starts.push(index + 1);
-    resolverLineStarts.set(bytes, starts);
-  }
-  let low = 0, high = starts.length;
-  while (low + 1 < high) {
-    const mid = (low + high) >>> 1;
-    if (starts[mid]! <= offset) low = mid;
-    else high = mid;
-  }
-  const linePrefix = UTF8.decode(bytes.subarray(starts[low]!, offset));
-  return { line: low + 1, column: Array.from(linePrefix).length + 1 };
+  return utf8PositionAt(bytes, offset);
 }
 function span(context: FileContext, offsets: Uint32Array, start: number, end: number, role: EvidenceSpan["role"] = "reference"): EvidenceSpan {
   const startByte = offsets[start]!;
