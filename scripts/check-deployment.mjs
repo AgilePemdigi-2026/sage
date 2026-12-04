@@ -18,7 +18,7 @@ const EXPECTED_MOUNTS = {
 const RESOURCE_LIMITS = {
   db: { memoryBytes: 1024 ** 3, cpus: 0.5, pids: 256 },
   migrate: { memoryBytes: 512 * 1024 ** 2, cpus: 0.5, pids: 128 },
-  web: { memoryBytes: 768 * 1024 ** 2, cpus: 0.75, pids: 256 },
+  web: { memoryBytes: 1024 ** 3, cpus: 1.0, pids: 256 },
   worker: { memoryBytes: 2 * 1024 ** 3, cpus: 1.5, pids: 512 },
 };
 const IMAGE_WITH_DIGEST = /^[^\s@]+@sha256:[a-f0-9]{64}$/u;

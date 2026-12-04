@@ -64,7 +64,7 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-}
       NEXT_TELEMETRY_DISABLED: "1"
-      NODE_OPTIONS: "--max-old-space-size=512"
+      NODE_OPTIONS: "--max-old-space-size=448"
       STORAGE_ROOT: /app/storage
       CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?Set CREDENTIAL_ENCRYPTION_KEY in the operator environment or private env file}
       AUTH_BASE_URL: ${AUTH_BASE_URL:?Set AUTH_BASE_URL to the public HTTPS origin}
@@ -87,8 +87,8 @@ services:
       timeout: 8s
       retries: 12
       start_period: 20s
-    mem_limit: 768m
-    cpus: 0.75
+    mem_limit: 1g
+    cpus: 1.0
 
   worker:
     <<: *common

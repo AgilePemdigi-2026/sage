@@ -515,7 +515,7 @@ function ExportPanel({ model, modelHash, overlay, analysisId, accountKey }: { mo
       }
       if (!response.ok) {
         const body = await response.json().catch(() => null) as AddResponse | null;
-        setPdfError(addProblem(body, "Server tidak mengirim file PDF. Unduh LaTeX atau Markdown jika masalah berlanjut."));
+        setPdfError(addProblem(body, `Server tidak mengirim file PDF (HTTP ${response.status}). Unduh LaTeX atau Markdown jika masalah berlanjut.`));
         return;
       }
       const blob = await response.blob();

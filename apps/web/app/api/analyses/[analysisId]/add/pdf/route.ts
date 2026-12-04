@@ -79,16 +79,25 @@ export async function GET(request: Request, context: { params: Promise<{ analysi
     directory = await mkdtemp(join(tmpdir(), "sage-add-"));
     await writeFile(join(directory, "add.tex"), latex);
     stage = "compile";
-    const tectonicArgs = [
-      "--untrusted",
-      ...(process.env.SAGE_TECTONIC_ONLY_CACHED === "1" ? ["--only-cached"] : []),
-      "--reruns",
-      "2",
-      "add.tex",
-    ];
-    await compile("tectonic", tectonicArgs, {
-      cwd: directory, timeout: 55_000, killSignal: "SIGKILL", maxBuffer: 2 * 1024 * 1024, signal: request.signal,
-    });
+    const onlyCached = process.env.SAGE_TECTONIC_ONLY_CACHED === "1";
+    const compileOptions = {
+      cwd: directory, timeout: 55_000, killSignal: "SIGKILL" as const, maxBuffer: 2 * 1024 * 1024, signal: request.signal,
+    };
+    try {
+      await compile("tectonic", [
+        "--untrusted",
+        ...(onlyCached ? ["--only-cached"] : []),
+        "--reruns",
+        "2",
+        "add.tex",
+      ], compileOptions);
+    } catch (firstError) {
+      const err = firstError as { code?: string | number; killed?: boolean; stderr?: string } | null;
+      const cacheMiss = onlyCached && !err?.killed && err?.code !== "ENOENT" && !request.signal.aborted
+        && typeof err?.stderr === "string" && /only-cached|not cached|network|download|bundle|font|cannot find/iu.test(err.stderr);
+      if (!cacheMiss) throw firstError;
+      await compile("tectonic", ["--untrusted", "--reruns", "2", "add.tex"], compileOptions);
+    }
     stage = "storage";
     const pdf = new Uint8Array(await readFile(join(directory, "add.pdf")));
     cachePdf(cacheKey, pdf);
